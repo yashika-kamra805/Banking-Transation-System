@@ -86,7 +86,7 @@ class TransactionConcurrencyTest {
                                 key2
                         );
                         return true;
-                    } catch (IllegalArgumentException exception) {
+                    } catch (InsufficientBalanceException exception) {
                         return false;
                     }
                 });

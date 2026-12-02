@@ -63,7 +63,8 @@ ORDER BY transaction_count DESC;
 
 -- 5. Complete transaction history for a customer
 -- Change 1 to the required customer ID.
-SELECT
+
+SELECT DISTINCT
     c.customer_id,
     c.full_name,
     t.transaction_id,

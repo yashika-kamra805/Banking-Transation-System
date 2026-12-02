@@ -1,6 +1,6 @@
+
 package com.banking.bankingtransactionsystem.model;
 
-import com.banking.bankingtransactionsystem.model.FailedTransaction;
 import java.time.LocalDateTime;
 
 public class FailedTransaction {
@@ -8,6 +8,7 @@ public class FailedTransaction {
     private Long failedId;
     private Long transactionId;
     private String errorMessage;
+    private String outcome;
     private LocalDateTime attemptedAt;
 
     public FailedTransaction() {
@@ -35,6 +36,14 @@ public class FailedTransaction {
 
     public void setErrorMessage(String errorMessage) {
         this.errorMessage = errorMessage;
+    }
+
+    public String getOutcome() {
+        return outcome;
+    }
+
+    public void setOutcome(String outcome) {
+        this.outcome = outcome;
     }
 
     public LocalDateTime getAttemptedAt() {

@@ -1,3 +1,4 @@
+
 package com.banking.bankingtransactionsystem.performance;
 
 import java.math.BigDecimal;
@@ -10,15 +11,14 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
-import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.annotation.Profile;
-import org.springframework.stereotype.Component;
+import org.springframework.stereotype.Service;
 
 import com.banking.bankingtransactionsystem.service.TransactionService;
 
+@Service
 @Profile("performance")
-@Component
-public class PerformanceTestRunner implements CommandLineRunner {
+public class PerformanceTestRunner {
 
     private final TransactionService transactionService;
 
@@ -28,7 +28,7 @@ public class PerformanceTestRunner implements CommandLineRunner {
 
     private void runBenchmark(int workerCount) throws Exception {
 
-        int totalTransactions = 50_000; // Trial first
+        int totalTransactions = 50_000;
 
         int successful = 0;
         int failed = 0;
@@ -116,8 +116,8 @@ public class PerformanceTestRunner implements CommandLineRunner {
         System.out.println("=======================================");
     }
 
-    @Override
-    public void run(String... args) throws Exception {
+    // Called manually, not automatically during application startup
+    public void runBenchmarks() throws Exception {
 
         int[] workerCounts = {1, 5, 10, 20};
 

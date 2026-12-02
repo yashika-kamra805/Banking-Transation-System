@@ -74,3 +74,60 @@ Further investigation of database query execution, locking, connection-pool util
 These results represent the tested local development environment. They should not be treated as production capacity measurements.
 
 The benchmark used deposit operations and four dedicated accounts. Results may differ for transfers, withdrawals, different hardware, or production workloads.
+
+## 9. SQL EXPLAIN Analysis
+
+### Report 1: Top 10 Accounts by Transaction Volume
+
+### Report 3: Daily Transaction Amount by Transaction Type
+
+### Report 5: Complete Transaction History for a Customer
+
+**Indexes available:**
+
+- `PRIMARY` on `customers.customer_id`
+- `fk_account_customer` on `accounts.customer_id`
+- `fk_transaction_from` on `transactions.from_account_id`
+- `fk_transaction_to` on `transactions.to_account_id`
+
+**Execution plan observations:**
+
+- MySQL uses `const` access for the customer table through its primary key.
+- MySQL uses `ref` access for the accounts table through `fk_account_customer`.
+- The accounts lookup estimates 4 rows.
+- The transactions table uses `ALL` access, indicating a full table scan.
+- No single index is selected for the transactions table.
+- MySQL reports `Range checked for each record (index map: 0xC)`.
+
+**Conclusion:**
+
+The customer and account lookups use their existing indexes effectively. The transaction join uses an OR condition to match source and destination accounts, making index selection more complicated. The current dataset is small, so no additional index was introduced based on this execution plan. The query can be evaluated further with a larger dataset.
+
+**Execution plan observations:**
+
+- MySQL uses `ALL` access, indicating a full table scan.
+- No index is selected.
+- Estimated rows: 19.
+- Filtered: 100%.
+- MySQL uses a temporary table and filesort for grouping and ordering.
+
+**Conclusion:**
+
+The query scans the transaction table to calculate daily transaction totals grouped by transaction type. The temporary table and filesort support the aggregation and ordering operations. Since the current dataset is small, no additional index was introduced based on this execution plan.
+
+**Indexes used:**
+
+- `fk_transaction_from` on `from_account_id`
+- `fk_transaction_to` on `to_account_id`
+
+**Execution plan observations:**
+
+- MySQL uses range access for both transaction-table branches.
+- The source-account branch estimates 9 rows.
+- The destination-account branch estimates 14 rows.
+- The derived result estimates 23 rows.
+- MySQL uses a temporary table and filesort for aggregation and ordering.
+
+**Conclusion:**
+
+The existing indexes support the source-account and destination-account lookups. The temporary table and filesort are associated with the aggregation and ranking operations. No additional index was introduced based on this execution plan.

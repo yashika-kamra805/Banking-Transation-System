@@ -1,3 +1,4 @@
+
 package com.banking.bankingtransactionsystem.repository;
 
 import com.banking.bankingtransactionsystem.model.FailedTransaction;
@@ -23,9 +24,7 @@ public class FailedTransactionRepository {
 
                 failed.setFailedId(rs.getLong("failed_id"));
 
-                long transactionId =
-                        rs.getLong("transaction_id");
-
+                long transactionId = rs.getLong("transaction_id");
                 failed.setTransactionId(
                         rs.wasNull() ? null : transactionId
                 );
@@ -34,8 +33,9 @@ public class FailedTransactionRepository {
                         rs.getString("error_message")
                 );
 
-                Timestamp timestamp =
-                        rs.getTimestamp("attempted_at");
+                failed.setOutcome(rs.getString("outcome"));
+
+                Timestamp timestamp = rs.getTimestamp("attempted_at");
 
                 if (timestamp != null) {
                     failed.setAttemptedAt(
@@ -48,19 +48,24 @@ public class FailedTransactionRepository {
 
     public void saveFailedTransaction(
             Long transactionId,
-            String errorMessage) {
+            String errorMessage,
+            String outcome) {
 
         String sql = """
                 INSERT INTO failed_transactions
-                (transaction_id, error_message)
-                VALUES (?, ?)
+                (transaction_id, error_message, outcome)
+                VALUES (?, ?, ?)
                 """;
 
-        jdbcTemplate.update(sql, transactionId, errorMessage);
+        jdbcTemplate.update(
+                sql,
+                transactionId,
+                errorMessage,
+                outcome
+        );
     }
 
     public List<FailedTransaction> findAll() {
-
         String sql = """
                 SELECT * FROM failed_transactions
                 ORDER BY attempted_at DESC
@@ -78,10 +83,6 @@ public class FailedTransactionRepository {
                 ORDER BY attempted_at DESC
                 """;
 
-        return jdbcTemplate.query(
-                sql,
-                rowMapper,
-                transactionId
-        );
+        return jdbcTemplate.query(sql, rowMapper, transactionId);
     }
 }

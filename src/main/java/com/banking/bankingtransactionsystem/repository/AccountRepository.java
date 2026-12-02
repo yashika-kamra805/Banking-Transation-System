@@ -1,3 +1,4 @@
+
 package com.banking.bankingtransactionsystem.repository;
 
 import com.banking.bankingtransactionsystem.model.Account;
@@ -68,6 +69,7 @@ public class AccountRepository {
         if (generatedId != null) {
             account.setAccountId(generatedId.longValue());
         }
+
         return jdbcTemplate.queryForObject(
                 "SELECT * FROM accounts WHERE account_id = ?",
                 accountRowMapper,
@@ -101,5 +103,25 @@ public class AccountRepository {
         String sql = "SELECT * FROM accounts ORDER BY account_id";
 
         return jdbcTemplate.query(sql, accountRowMapper);
+    }
+
+    // Verify that an account belongs to the specified customer.
+    public boolean belongsToCustomer(Long accountId, Long customerId) {
+
+        String sql = """
+                SELECT COUNT(*)
+                FROM accounts
+                WHERE account_id = ?
+                  AND customer_id = ?
+                """;
+
+        Integer count = jdbcTemplate.queryForObject(
+                sql,
+                Integer.class,
+                accountId,
+                customerId
+        );
+
+        return count != null && count > 0;
     }
 }

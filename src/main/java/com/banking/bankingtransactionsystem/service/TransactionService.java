@@ -1,32 +1,29 @@
 package com.banking.bankingtransactionsystem.service;
 
-import com.banking.bankingtransactionsystem.exception.InvalidTransactionException;
-import com.banking.bankingtransactionsystem.exception.DuplicateTransactionException;
 import com.banking.bankingtransactionsystem.exception.AccountNotFoundException;
+import com.banking.bankingtransactionsystem.exception.DuplicateTransactionException;
+import com.banking.bankingtransactionsystem.exception.InsufficientBalanceException;
+import com.banking.bankingtransactionsystem.exception.InvalidTransactionException;
+import com.banking.bankingtransactionsystem.model.Transaction;
+import com.banking.bankingtransactionsystem.repository.TransactionAuditRepository;
+import com.banking.bankingtransactionsystem.repository.TransactionRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import java.util.Optional;
-import java.util.List;
-import com.banking.bankingtransactionsystem.exception.InsufficientBalanceException;
-import com.banking.bankingtransactionsystem.service.FailedTransactionService;
-import com.banking.bankingtransactionsystem.model.Transaction;
-import com.banking.bankingtransactionsystem.repository.TransactionRepository;
+import org.slf4j.MDC;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import com.banking.bankingtransactionsystem.repository.TransactionAuditRepository;
-import com.banking.bankingtransactionsystem.repository.FailedTransactionRepository;
 
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 @Service
 public class TransactionService {
 
     private static final Logger logger =
             LoggerFactory.getLogger(TransactionService.class);
-    private final FailedTransactionRepository failedTransactionRepository;
     private final TransactionRepository transactionRepository;
     private final JdbcTemplate jdbcTemplate;
     private final TransactionAuditRepository auditRepository;
@@ -36,13 +33,11 @@ public class TransactionService {
             TransactionRepository transactionRepository,
             JdbcTemplate jdbcTemplate,
             TransactionAuditRepository auditRepository,
-            FailedTransactionRepository failedTransactionRepository,
             FailedTransactionService failedTransactionService) {
 
         this.transactionRepository = transactionRepository;
         this.jdbcTemplate = jdbcTemplate;
         this.auditRepository = auditRepository;
-        this.failedTransactionRepository = failedTransactionRepository;
         this.failedTransactionService = failedTransactionService;
     }
 
@@ -73,6 +68,19 @@ public class TransactionService {
             throw new InvalidTransactionException(
                     "Amount must be greater than zero");
         }
+    }
+    private String determineOutcome(RuntimeException ex) {
+
+        if (ex instanceof InsufficientBalanceException
+                || ex instanceof InvalidTransactionException
+                || ex instanceof AccountNotFoundException
+                || ex instanceof DuplicateTransactionException
+                || ex instanceof IllegalArgumentException) {
+
+            return "REJECTED";
+        }
+
+        return "FAILED";
     }
     private Transaction checkDuplicateTransaction(
             String idempotencyKey,
@@ -120,6 +128,9 @@ public class TransactionService {
             String idempotencyKey) {
 
         long startTime = System.nanoTime();
+        MDC.put("operation", "DEPOSIT");
+        MDC.put("accountId", String.valueOf(accountId));
+        MDC.put("thread", Thread.currentThread().getName());
 
         logger.info("Deposit started. accountId={}, thread={}",
                 accountId,
@@ -172,30 +183,36 @@ public class TransactionService {
                     "Deposited " + amount + " into account " + accountId
             );
 
-            logger.info(
-                    "Deposit successful. transactionId={}, accountId={}, durationMs={}",
-                    savedTransaction.getTransactionId(),
-                    accountId,
-                    (System.nanoTime() - startTime) / 1_000_000
-            );
+            MDC.put("transactionId",
+                    String.valueOf(savedTransaction.getTransactionId()));
+            MDC.put("result", "SUCCESS");
+            MDC.put("durationMs",
+                    String.valueOf((System.nanoTime() - startTime) / 1_000_000));
+
+            logger.info("Transaction processed");
 
             return savedTransaction;
 
         } catch (RuntimeException ex) {
 
-            logger.error(
-                    "Deposit failed. accountId={}, errorType={}, durationMs={}",
-                    accountId,
-                    ex.getClass().getSimpleName(),
-                    (System.nanoTime() - startTime) / 1_000_000
-            );
+            String outcome = determineOutcome(ex);
+            MDC.put("result", outcome);
+            MDC.put("errorCategory", ex.getClass().getSimpleName());
+            MDC.put("durationMs",
+                    String.valueOf((System.nanoTime() - startTime) / 1_000_000));
+
+            logger.error("Transaction processing ended with outcome={}", outcome, ex);
 
             failedTransactionService.recordFailure(
                     null,
-                    ex.getMessage()
+                    ex.getMessage(),
+                    outcome
             );
 
             throw ex;
+        }finally {
+            MDC.clear();
+
         }
     }
 
@@ -208,6 +225,9 @@ public class TransactionService {
             String idempotencyKey) {
 
         long startTime = System.nanoTime();
+        MDC.put("operation", "WITHDRAWAL");
+        MDC.put("accountId", String.valueOf(accountId));
+        MDC.put("thread", Thread.currentThread().getName());
 
         logger.info("Withdrawal started. accountId={}, thread={}",
                 accountId,
@@ -267,30 +287,35 @@ public class TransactionService {
                     "Withdrawn " + amount + " from account " + accountId
             );
 
-            logger.info(
-                    "Withdrawal successful. transactionId={}, accountId={}, durationMs={}",
-                    savedTransaction.getTransactionId(),
-                    accountId,
-                    (System.nanoTime() - startTime) / 1_000_000
-            );
+            MDC.put("transactionId",
+                    String.valueOf(savedTransaction.getTransactionId()));
+            MDC.put("result", "SUCCESS");
+            MDC.put("durationMs",
+                    String.valueOf((System.nanoTime() - startTime) / 1_000_000));
+
+            logger.info("Transaction processed");
 
             return savedTransaction;
 
         } catch (RuntimeException ex) {
 
-            logger.error(
-                    "Withdrawal failed. accountId={}, errorType={}, durationMs={}",
-                    accountId,
-                    ex.getClass().getSimpleName(),
-                    (System.nanoTime() - startTime) / 1_000_000
-            );
+            String outcome = determineOutcome(ex);
+            MDC.put("result", outcome);
+            MDC.put("errorCategory", ex.getClass().getSimpleName());
+            MDC.put("durationMs",
+                    String.valueOf((System.nanoTime() - startTime) / 1_000_000));
+
+            logger.error("Transaction processing ended with outcome={}", outcome, ex);
 
             failedTransactionService.recordFailure(
                     null,
-                    ex.getMessage()
+                    ex.getMessage(),
+                    outcome
             );
 
             throw ex;
+        }finally {
+            MDC.clear();
         }
     }
 
@@ -305,6 +330,10 @@ public class TransactionService {
             String idempotencyKey) {
 
         long startTime = System.nanoTime();
+        MDC.put("operation", "TRANSFER");
+        MDC.put("fromAccountId", String.valueOf(fromAccountId));
+        MDC.put("toAccountId", String.valueOf(toAccountId));
+        MDC.put("thread", Thread.currentThread().getName());
 
         logger.info(
                 "Transfer started. fromAccountId={}, toAccountId={}, thread={}",
@@ -387,32 +416,35 @@ public class TransactionService {
                             " to account " + toAccountId
             );
 
-            logger.info(
-                    "Transfer successful. transactionId={}, fromAccountId={}, toAccountId={}, durationMs={}",
-                    savedTransaction.getTransactionId(),
-                    fromAccountId,
-                    toAccountId,
-                    (System.nanoTime() - startTime) / 1_000_000
-            );
+            MDC.put("transactionId",
+                    String.valueOf(savedTransaction.getTransactionId()));
+            MDC.put("result", "SUCCESS");
+            MDC.put("durationMs",
+                    String.valueOf((System.nanoTime() - startTime) / 1_000_000));
+
+            logger.info("Transaction processed");
 
             return savedTransaction;
 
         } catch (RuntimeException ex) {
 
-            logger.error(
-                    "Transfer failed. fromAccountId={}, toAccountId={}, errorType={}, durationMs={}",
-                    fromAccountId,
-                    toAccountId,
-                    ex.getClass().getSimpleName(),
-                    (System.nanoTime() - startTime) / 1_000_000
-            );
+            String outcome = determineOutcome(ex);
+            MDC.put("result", outcome);
+            MDC.put("errorCategory", ex.getClass().getSimpleName());
+            MDC.put("durationMs",
+                    String.valueOf((System.nanoTime() - startTime) / 1_000_000));
+
+            logger.error("Transaction processing ended with outcome={}", outcome, ex);
 
             failedTransactionService.recordFailure(
                     null,
-                    ex.getMessage()
+                    ex.getMessage(),
+                    outcome
             );
 
             throw ex;
+        }finally {
+            MDC.clear();
         }
     }
 
@@ -452,7 +484,7 @@ public class TransactionService {
         if (status != null && !status.isBlank()) {
             status = status.toUpperCase();
 
-            if (!List.of("SUCCESS", "FAILED").contains(status)) {
+            if (!List.of("SUCCESS", "FAILED", "REJECTED").contains(status)) {
                 throw new IllegalArgumentException(
                         "Invalid transaction status"
                 );
