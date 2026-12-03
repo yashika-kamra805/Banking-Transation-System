@@ -1,7 +1,6 @@
 
 package com.banking.bankingtransactionsystem.auth;
 
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -16,8 +15,7 @@ public class AppUserRepository {
 
     private final JdbcTemplate jdbcTemplate;
 
-    public AppUserRepository(
-            @Qualifier("authJdbcTemplate") JdbcTemplate jdbcTemplate) {
+    public AppUserRepository(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
     }
 
@@ -76,6 +74,12 @@ public class AppUserRepository {
         } catch (EmptyResultDataAccessException ex) {
             return Optional.empty();
         }
+    }
+
+    public boolean existsByUsername(String username) {
+        String sql = "SELECT COUNT(*) FROM app_users WHERE username = ?";
+        Integer count = jdbcTemplate.queryForObject(sql, Integer.class, username);
+        return count != null && count > 0;
     }
 
     public Long createUser(

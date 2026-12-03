@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import finoraLogo from './assets/Finora logo.png'
 import './App.css'
 import { apiFetch } from './api'
@@ -42,7 +42,6 @@ function AdminDashboard({ user, onLogout }) {
     { name: 'Dashboard', icon: '▦' },
     { name: 'Customers', icon: '♙' },
     { name: 'Accounts', icon: '▤' },
-    { name: 'Transactions', icon: '⇄' },
     { name: 'Reports', icon: '▥' },
   ]
 
@@ -233,58 +232,6 @@ function AdminDashboard({ user, onLogout }) {
     setAccounts(getArray(data))
   }
 
-
-  // Submit a deposit, withdrawal, or transfer and refresh banking data.
-  async function handleTransaction(transactionType, transactionData) {
-    const endpoint = {
-      DEPOSIT: '/api/transactions/deposit',
-      WITHDRAW: '/api/transactions/withdraw',
-      TRANSFER: '/api/transactions/transfer',
-    }[transactionType]
-
-    if (!endpoint) {
-      throw new Error('Unsupported transaction type.')
-    }
-
-    const response = await apiFetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        ...transactionData,
-        idempotencyKey:
-          globalThis.crypto?.randomUUID?.() ||
-          `Finora-${Date.now()}-${Math.random().toString(16).slice(2)}`,
-      }),
-    })
-
-    if (!response.ok) {
-      const message = await response.text()
-      throw new Error(message || 'Transaction could not be completed.')
-    }
-
-    const [transactionsResponse, accountsResponse] = await Promise.all([
-      apiFetch('/api/transactions'),
-      apiFetch('/api/accounts'),
-    ])
-
-    if (!transactionsResponse.ok || !accountsResponse.ok) {
-      throw new Error(
-        'Transaction was submitted, but the latest records could not be refreshed.'
-      )
-    }
-
-    const [transactionList, accountList] = await Promise.all([
-      transactionsResponse.json(),
-      accountsResponse.json(),
-    ])
-
-    setAccounts(getArray(accountList))
-    // Reuse the dashboard loader to include failed transactions and audit-based
-    // rejected records in the refreshed transaction history.
-    await refreshDashboard()
-  }
 
   const successfulTransactions = transactions.filter(
     (txn) =>
@@ -548,12 +495,7 @@ function AdminDashboard({ user, onLogout }) {
                     </p>
                   </div>
 
-                  <button
-                    className="view-button"
-                    onClick={() => setActivePage('Transactions')}
-                  >
-                    View all →
-                  </button>
+                  <span className="date-label">Read-only transaction overview</span>
                 </div>
 
                 <div className="table-wrapper">
@@ -671,14 +613,6 @@ function AdminDashboard({ user, onLogout }) {
             onAddAccount={handleAddAccount}
           />
 
-        ) : activePage === 'Transactions' ? (
-          <TransactionsPage
-            transactions={transactions}
-            accounts={accounts}
-            loading={loading}
-            onSubmitTransaction={handleTransaction}
-          />
-
         ) : activePage === 'Reports' ? (
           <ReportsPage
             accounts={accounts}
@@ -737,6 +671,8 @@ function CustomersPage({ customers, loading, onAddCustomer }) {
   const [fullName, setFullName] = useState('')
   const [email, setEmail] = useState('')
   const [phone, setPhone] = useState('')
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
 
   const [formError, setFormError] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
@@ -751,9 +687,25 @@ function CustomersPage({ customers, loading, onAddCustomer }) {
     const trimmedName = fullName.trim()
     const trimmedEmail = email.trim()
     const trimmedPhone = phone.trim()
+    const trimmedUsername = username.trim()
 
-    if (!trimmedName || !trimmedEmail || !trimmedPhone) {
+    if (!trimmedName || !trimmedEmail || !trimmedPhone || !trimmedUsername || !password) {
       setFormError('Please fill in all fields.')
+      return
+    }
+
+    if (trimmedUsername.length < 4 || trimmedUsername.length > 80) {
+      setFormError('Username must contain 4 to 80 characters.')
+      return
+    }
+
+    if (!/^[A-Za-z0-9._-]+$/.test(trimmedUsername)) {
+      setFormError('Username can contain letters, numbers, dots, underscores and hyphens only.')
+      return
+    }
+
+    if (password.length < 12 || password.length > 72) {
+      setFormError('Initial password must contain 12 to 72 characters.')
       return
     }
 
@@ -776,11 +728,15 @@ function CustomersPage({ customers, loading, onAddCustomer }) {
         fullName: trimmedName,
         email: trimmedEmail,
         phone: trimmedPhone,
+        username: trimmedUsername,
+        password,
       })
 
       setFullName('')
       setEmail('')
       setPhone('')
+      setUsername('')
+      setPassword('')
       setShowForm(false)
 
       setSuccessMessage('Customer registered successfully.')
@@ -872,6 +828,36 @@ function CustomersPage({ customers, loading, onAddCustomer }) {
                   setPhone(event.target.value.replace(/\D/g, '').slice(0, 10))
                 }
                 maxLength={10}
+                required
+              />
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="customer-username">Username</label>
+              <input
+                id="customer-username"
+                type="text"
+                placeholder="Create customer username"
+                value={username}
+                onChange={(event) => setUsername(event.target.value)}
+                minLength={4}
+                maxLength={80}
+                autoComplete="off"
+                required
+              />
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="customer-password">Initial Password</label>
+              <input
+                id="customer-password"
+                type="password"
+                placeholder="Create initial password (12–72 characters)"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                minLength={12}
+                maxLength={72}
+                autoComplete="new-password"
                 required
               />
             </div>
@@ -1180,541 +1166,6 @@ function AccountsPage({ accounts, customers, loading, onAddAccount }) {
     </section>
   )
 }
-
-// Transaction management page: deposits, withdrawals, transfers, and history.
-function TransactionsPage({
-  transactions,
-  accounts,
-  loading,
-  onSubmitTransaction,
-}) {
-  const [transactionType, setTransactionType] = useState('DEPOSIT')
-  const [accountId, setAccountId] = useState('')
-  const [toAccountId, setToAccountId] = useState('')
-  const [amount, setAmount] = useState('')
-  const [description, setDescription] = useState('')
-  const [formError, setFormError] = useState('')
-  const [successMessage, setSuccessMessage] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [filterType, setFilterType] = useState('ALL')
-  const [filterStatus, setFilterStatus] = useState('ALL')
-  const [searchTerm, setSearchTerm] = useState('')
-  const [searchMode, setSearchMode] = useState('TRANSACTION_ID')
-
-  function formatAmount(value) {
-    const number = Number(value)
-    if (!Number.isFinite(number)) return '—'
-
-    return `₹${number.toLocaleString('en-IN', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })}`
-  }
-
-  function getAccountLabel(id) {
-    const account = accounts.find(
-      (item) =>
-        String(getField(item, 'accountId', 'account_id')) === String(id)
-    )
-
-    if (!account) return `Account ${id}`
-
-    const number = getField(account, 'accountNumber', 'account_number')
-    return `${number || `Account ${id}`} (ID: ${id})`
-  }
-
-  function getTransactionAccountLabel(transaction) {
-    const fromId = getField(
-      transaction,
-      'fromAccountId',
-      'from_account_id'
-    )
-    const toId = getField(
-      transaction,
-      'toAccountId',
-      'to_account_id'
-    )
-
-    // Transfers have both account IDs. Deposits may use the destination
-    // account, while withdrawals may use the source account.
-    if (fromId != null && toId != null) {
-      return `${getAccountLabel(fromId)} → ${getAccountLabel(toId)}`
-    }
-
-    const singleAccountId = fromId ?? toId
-    return singleAccountId != null
-      ? getAccountLabel(singleAccountId)
-      : '—'
-  }
-
-  async function handleSubmit(event) {
-    event.preventDefault()
-    setFormError('')
-    setSuccessMessage('')
-
-    if (!accountId) {
-      setFormError(
-        transactionType === 'TRANSFER'
-          ? 'Please select a source account.'
-          : 'Please select an account.'
-      )
-      return
-    }
-
-    if (transactionType === 'TRANSFER' && !toAccountId) {
-      setFormError('Please select a destination account.')
-      return
-    }
-
-    if (
-      transactionType === 'TRANSFER' &&
-      String(accountId) === String(toAccountId)
-    ) {
-      setFormError('Source and destination accounts must be different.')
-      return
-    }
-
-    if (amount.trim() === '') {
-      setFormError('Please enter an amount.')
-      return
-    }
-
-    const numericAmount = Number(amount)
-    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
-      setFormError('Amount must be greater than zero.')
-      return
-    }
-
-    const payload = {
-      amount: numericAmount,
-      description: description.trim() || null,
-    }
-
-    if (transactionType === 'TRANSFER') {
-      payload.fromAccountId = Number(accountId)
-      payload.toAccountId = Number(toAccountId)
-    } else {
-      payload.accountId = Number(accountId)
-    }
-
-    try {
-      setSaving(true)
-      await onSubmitTransaction(transactionType, payload)
-
-      setAmount('')
-      setDescription('')
-      setAccountId('')
-      setToAccountId('')
-      setSuccessMessage(
-        `${transactionType.charAt(0)}${transactionType.slice(1).toLowerCase()} submitted successfully.`
-      )
-    } catch (err) {
-      setFormError(err.message || 'Transaction could not be completed.')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const normalizedSearch = searchTerm.trim().toLowerCase()
-
-  const visibleTransactions = [...transactions]
-    .filter((transaction) => {
-      const type = String(
-        getField(transaction, 'transactionType', 'transaction_type') || ''
-      ).toUpperCase()
-      const status = String(getField(transaction, 'status', 'outcome') || '').toUpperCase()
-      const transactionId = String(
-        getField(transaction, 'transactionId', 'transaction_id') ?? ''
-      ).toLowerCase()
-      const fromId = getField(transaction, 'fromAccountId', 'from_account_id')
-      const toId = getField(transaction, 'toAccountId', 'to_account_id')
-      const linkedAccountIds = [fromId, toId].filter((value) => value != null)
-      const linkedAccountNumbers = linkedAccountIds
-        .map((id) => {
-          const account = accounts.find(
-            (item) =>
-              String(getField(item, 'accountId', 'account_id')) === String(id)
-          )
-          return String(
-            getField(account, 'accountNumber', 'account_number') ?? ''
-          ).toLowerCase()
-        })
-
-      const matchesSearch =
-        !normalizedSearch ||
-        (searchMode === 'TRANSACTION_ID'
-          ? transactionId === normalizedSearch
-          : linkedAccountNumbers.some((number) =>
-              number.includes(normalizedSearch)
-            ))
-
-      return (
-        (filterType === 'ALL' || type === filterType) &&
-        (filterStatus === 'ALL' || status === filterStatus) &&
-        matchesSearch
-      )
-    })
-    .sort((a, b) => {
-      const dateA = new Date(
-        getField(a, 'createdAt', 'created_at') || 0
-      ).getTime()
-      const dateB = new Date(
-        getField(b, 'createdAt', 'created_at') || 0
-      ).getTime()
-      return dateB - dateA
-    })
-
-  const successfulTransactions = transactions.filter(
-    (transaction) =>
-      String(getField(transaction, 'status', 'outcome') || '').toUpperCase() === 'SUCCESS'
-  )
-
-  function transactionSummary(type) {
-    const matching = successfulTransactions.filter(
-      (transaction) =>
-        String(
-          getField(transaction, 'transactionType', 'transaction_type') || ''
-        ).toUpperCase() === type
-    )
-    const totalAmount = matching.reduce(
-      (sum, transaction) =>
-        sum + Number(getField(transaction, 'amount') || 0),
-      0
-    )
-    return { count: matching.length, totalAmount }
-  }
-
-  const depositSummary = transactionSummary('DEPOSIT')
-  const withdrawalSummary = transactionSummary('WITHDRAWAL')
-  const transferSummary = transactionSummary('TRANSFER')
-
-
-  return (
-    <section className="page-placeholder">
-      <div className="welcome-section">
-        <div>
-          <h2>Transaction Management</h2>
-          <p>Deposit, withdraw, and transfer funds between accounts</p>
-        </div>
-        <span className="date-label">
-          Total Transactions: {transactions.length}
-        </span>
-      </div>
-
-      <div className="transaction-summary-grid">
-        <div className="summary-card">
-          <span>Total Deposits</span>
-          <strong>{depositSummary.count}</strong>
-          <p>{formatAmount(depositSummary.totalAmount)} successful</p>
-        </div>
-        <div className="summary-card">
-          <span>Total Withdrawals</span>
-          <strong>{withdrawalSummary.count}</strong>
-          <p>{formatAmount(withdrawalSummary.totalAmount)} successful</p>
-        </div>
-        <div className="summary-card">
-          <span>Total Transfers</span>
-          <strong>{transferSummary.count}</strong>
-          <p>{formatAmount(transferSummary.totalAmount)} successful</p>
-        </div>
-      </div>
-
-      <div className="panel">
-        <div className="panel-heading">
-          <div>
-            <h3>New Transaction</h3>
-            <p>Submit a transaction to the banking system</p>
-          </div>
-        </div>
-
-        <form onSubmit={handleSubmit} className="customer-form">
-          <div className="form-group">
-            <label htmlFor="transaction-type">Transaction Type</label>
-            <select
-              id="transaction-type"
-              value={transactionType}
-              onChange={(event) => {
-                setTransactionType(event.target.value)
-                setFormError('')
-                setSuccessMessage('')
-              }}
-            >
-              <option value="DEPOSIT">Deposit</option>
-              <option value="WITHDRAW">Withdraw</option>
-              <option value="TRANSFER">Transfer</option>
-            </select>
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="transaction-account">
-              {transactionType === 'TRANSFER'
-                ? 'Source Account'
-                : 'Select Account'}
-            </label>
-            <select
-              id="transaction-account"
-              value={accountId}
-              onChange={(event) => setAccountId(event.target.value)}
-              required
-            >
-              <option value="">Choose an account</option>
-              {accounts.map((account, index) => {
-                const id = getField(account, 'accountId', 'account_id')
-                return (
-                  <option key={id ?? index} value={id ?? ''}>
-                    {getAccountLabel(id)}
-                  </option>
-                )
-              })}
-            </select>
-          </div>
-
-          {transactionType === 'TRANSFER' && (
-            <div className="form-group">
-              <label htmlFor="transaction-destination">
-                Destination Account
-              </label>
-              <select
-                id="transaction-destination"
-                value={toAccountId}
-                onChange={(event) => setToAccountId(event.target.value)}
-                required
-              >
-                <option value="">Choose destination account</option>
-                {accounts
-                  .filter(
-                    (account) =>
-                      String(getField(account, 'accountId', 'account_id')) !==
-                      String(accountId)
-                  )
-                  .map((account, index) => {
-                    const id = getField(account, 'accountId', 'account_id')
-                    return (
-                      <option key={id ?? index} value={id ?? ''}>
-                        {getAccountLabel(id)}
-                      </option>
-                    )
-                  })}
-              </select>
-            </div>
-          )}
-
-          <div className="form-group">
-            <label htmlFor="transaction-amount">Amount (₹)</label>
-            <input
-              id="transaction-amount"
-              type="number"
-              min="0.01"
-              step="0.01"
-              value={amount}
-              onChange={(event) => setAmount(event.target.value)}
-              placeholder="Enter amount"
-              required
-            />
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="transaction-description">
-              Description (Optional)
-            </label>
-            <input
-              id="transaction-description"
-              type="text"
-              maxLength={250}
-              value={description}
-              onChange={(event) => setDescription(event.target.value)}
-              placeholder="Enter transaction description"
-            />
-          </div>
-
-          {formError && <p className="form-error">{formError}</p>}
-          {successMessage && (
-            <p className="success-message">{successMessage}</p>
-          )}
-
-          <button
-            type="submit"
-            className="view-button"
-            disabled={saving || accounts.length === 0}
-          >
-            {saving
-              ? 'Processing...'
-              : transactionType === 'DEPOSIT'
-                ? 'Submit Deposit'
-                : transactionType === 'WITHDRAW'
-                  ? 'Submit Withdrawal'
-                  : 'Submit Transfer'}
-          </button>
-
-          {accounts.length === 0 && (
-            <p className="form-error">
-              Create an account before submitting a transaction.
-            </p>
-          )}
-        </form>
-      </div>
-
-      <div className="panel" style={{ marginTop: '22px' }}>
-        <div className="panel-heading">
-          <div>
-            <h3>Transaction History</h3>
-            <p>Recent records from the main banking database</p>
-          </div>
-          <span className="date-label">
-            Showing: {visibleTransactions.length}
-          </span>
-        </div>
-
-        <div className="transaction-search-controls">
-          <div className="form-group">
-            <label htmlFor="transaction-search-mode">Search By</label>
-            <select
-              id="transaction-search-mode"
-              value={searchMode}
-              onChange={(event) => {
-                setSearchMode(event.target.value)
-                setSearchTerm('')
-              }}
-            >
-              <option value="TRANSACTION_ID">Transaction ID (Exact)</option>
-              <option value="ACCOUNT_NUMBER">Account Number (Partial)</option>
-            </select>
-          </div>
-
-          <div className="form-group transaction-search">
-            <label htmlFor="transaction-search">
-              {searchMode === 'TRANSACTION_ID'
-                ? 'Transaction ID'
-                : 'Account Number'}
-            </label>
-            <input
-              id="transaction-search"
-              type="search"
-              inputMode={searchMode === 'TRANSACTION_ID' ? 'numeric' : 'numeric'}
-              value={searchTerm}
-              onChange={(event) => setSearchTerm(event.target.value.trimStart())}
-              placeholder={
-                searchMode === 'TRANSACTION_ID'
-                  ? 'Enter exact transaction ID'
-                  : 'Enter all or part of an account number'
-              }
-            />
-          </div>
-        </div>
-
-        <div className="transaction-filters">
-          <div className="form-group">
-            <label htmlFor="filter-transaction-type">Filter by Type</label>
-            <select
-              id="filter-transaction-type"
-              value={filterType}
-              onChange={(event) => setFilterType(event.target.value)}
-            >
-              <option value="ALL">All Types</option>
-              <option value="DEPOSIT">Deposit</option>
-              <option value="WITHDRAWAL">Withdraw</option>
-              <option value="TRANSFER">Transfer</option>
-            </select>
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="filter-transaction-status">Filter by Status</label>
-            <select
-              id="filter-transaction-status"
-              value={filterStatus}
-              onChange={(event) => setFilterStatus(event.target.value)}
-            >
-              <option value="ALL">All Statuses</option>
-              <option value="SUCCESS">Success</option>
-              <option value="FAILED">Failed</option>
-              <option value="REJECTED">Rejected</option>
-            </select>
-          </div>
-        </div>
-
-        {loading ? (
-          <p>Loading transactions...</p>
-        ) : visibleTransactions.length === 0 ? (
-          <p>No transactions match the selected filters.</p>
-        ) : (
-          <div className="table-wrapper">
-            <table>
-              <thead>
-                <tr>
-                  <th>Transaction ID</th>
-                  <th>Account(s)</th>
-                  <th>Type</th>
-                  <th>Amount</th>
-                  <th>Status</th>
-                  <th>Date</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleTransactions.map((transaction, index) => {
-                  const id = getField(
-                    transaction,
-                    'transactionId',
-                    'transaction_id'
-                  )
-                  const status = String(
-                    getField(transaction, 'status', 'outcome') || 'UNKNOWN'
-                  ).toUpperCase()
-                  const type = getField(
-                    transaction,
-                    'transactionType',
-                    'transaction_type'
-                  )
-                  const createdAt = getField(
-                    transaction,
-                    'createdAt',
-                    'created_at'
-                  )
-
-                  return (
-                    <tr key={id ?? index}>
-                      <td className="transaction-id">{id ?? '—'}</td>
-                      <td>{getTransactionAccountLabel(transaction)}</td>
-                      <td>
-                        {type && type !== 'UNKNOWN'
-                          ? type
-                          : getField(transaction, 'description') || '—'}
-                      </td>
-                      <td className="amount">
-                        {getField(transaction, 'amount') != null
-                          ? formatAmount(getField(transaction, 'amount'))
-                          : '—'}
-                      </td>
-                      <td>
-                        <span
-                          className={`status ${
-                            status === 'SUCCESS' ? 'success' : 'failed'
-                          }`}
-                          style={
-                            status === 'REJECTED'
-                              ? { backgroundColor: '#fff0d6', color: '#9a6700' }
-                              : undefined
-                          }
-                        >
-                          {status}
-                        </span>
-                      </td>
-                      <td>
-                        {createdAt
-                          ? new Date(createdAt).toLocaleString('en-IN')
-                          : '—'}
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-    </section>
-  )
-}
-
 
 // Banking reports: account activity plus the existing load-test report.
 function ReportsPage({ accounts, customers, transactions }) {
@@ -2157,74 +1608,41 @@ function PerformanceReport() {
   const [results, setResults] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [lastRefreshedAt, setLastRefreshedAt] = useState(null)
 
-  useEffect(() => {
-    async function loadPerformanceResults() {
-      setLoading(true)
-      setError('')
+  // Reload saved results without refreshing the entire application.
+  const loadPerformanceResults = useCallback(async () => {
+    setLoading(true)
+    setError('')
 
-      try {
-        const response = await apiFetch('/api/performance/results')
+    try {
+      const response = await apiFetch('/api/performance/results')
 
-        if (!response.ok) {
-          throw new Error('Could not load performance results.')
-        }
-
-        const data = await response.json()
-
-        if (!Array.isArray(data)) {
-          throw new Error('Invalid performance results received from API.')
-        }
-
-        setResults(data)
-      } catch (err) {
-        setError(
-          err.message || 'Unable to connect to the performance API.'
-        )
-      } finally {
-        setLoading(false)
+      if (!response.ok) {
+        throw new Error('Could not load performance results.')
       }
-    }
 
-    loadPerformanceResults()
+      const data = await response.json()
+
+      if (!Array.isArray(data)) {
+        throw new Error('Invalid performance results received from API.')
+      }
+
+      setResults(data)
+      setLastRefreshedAt(new Date())
+    } catch (err) {
+      setError(err.message || 'Unable to connect to the performance API.')
+    } finally {
+      setLoading(false)
+    }
   }, [])
 
-  const totalTransactions = results.reduce(
-    (total, item) =>
-      total + Number(item.total_transactions || 0),
-    0
-  )
-
-  const totalSuccessful = results.reduce(
-    (total, item) =>
-      total + Number(item.success_count || 0),
-    0
-  )
-
-  const totalFailed = results.reduce(
-    (total, item) =>
-      total + Number(item.failed_count || 0),
-    0
-  )
-
-  const bestResult = results.reduce(
-    (best, item) =>
-      Number(item.throughput_tps || 0) >
-      Number(best?.throughput_tps || 0)
-        ? item
-        : best,
-    null
-  )
-
-  // Used to scale every throughput bar against the best recorded TPS.
-  const maxTPS = Math.max(
-    ...results.map((item) => Number(item.throughput_tps || 0)),
-    1
-  )
+  useEffect(() => {
+    loadPerformanceResults()
+  }, [loadPerformanceResults])
 
   function formatNumber(value, decimals = 0) {
     const number = Number(value)
-
     if (!Number.isFinite(number)) return '—'
 
     return number.toLocaleString('en-IN', {
@@ -2233,38 +1651,60 @@ function PerformanceReport() {
     })
   }
 
-  if (loading) {
-    return (
-      <section className="panel page-placeholder">
-        <h2>Performance Report</h2>
-        <p>Loading benchmark results from the performance database...</p>
-      </section>
-    )
+  function formatDateTime(value) {
+    if (!value) return '—'
+    const date = new Date(value)
+    if (Number.isNaN(date.getTime())) return '—'
+
+    return date.toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true,
+    })
   }
 
-  if (error) {
-    return (
-      <section className="panel page-placeholder">
-        <h2>Performance Report</h2>
-        <p>{error}</p>
+  const sortedByWorkers = [...results].sort(
+    (a, b) => Number(a.worker_count) - Number(b.worker_count)
+  )
 
-        <button
-          className="view-button"
-          onClick={() => window.location.reload()}
-        >
-          Retry
-        </button>
-      </section>
-    )
-  }
+  const sortedByThroughput = [...results].sort(
+    (a, b) => Number(b.throughput_tps || 0) - Number(a.throughput_tps || 0)
+  )
 
-  if (results.length === 0) {
-    return (
-      <section className="panel page-placeholder">
-        <h2>Performance Report</h2>
-        <p>No benchmark results are currently available.</p>
-      </section>
-    )
+  const bestResult = sortedByThroughput[0] || null
+
+  const latestResult = results.reduce((latest, item) => {
+    if (!item.created_at) return latest
+    if (!latest) return item
+    return new Date(item.created_at) > new Date(latest.created_at)
+      ? item
+      : latest
+  }, null)
+
+  const totalTransactions = results.reduce(
+    (total, item) => total + Number(item.total_transactions || 0), 0
+  )
+  const totalSuccessful = results.reduce(
+    (total, item) => total + Number(item.success_count || 0), 0
+  )
+  const totalFailed = results.reduce(
+    (total, item) => total + Number(item.failed_count || 0), 0
+  )
+
+  const maxTPS = Math.max(
+    ...results.map(item => Number(item.throughput_tps || 0)),
+    1
+  )
+
+  function getDifferenceFromBest(item) {
+    const bestTPS = Number(bestResult?.throughput_tps || 0)
+    const currentTPS = Number(item.throughput_tps || 0)
+    if (bestTPS <= 0) return 0
+    return ((bestTPS - currentTPS) / bestTPS) * 100
   }
 
   return (
@@ -2272,184 +1712,275 @@ function PerformanceReport() {
       <div className="welcome-section">
         <div>
           <h2>Performance Report</h2>
-          <p>Banking system load testing results</p>
+          <p>Banking system load testing and throughput analysis</p>
+          <p className="panel-subtitle">
+            Last refreshed: {formatDateTime(lastRefreshedAt)}
+          </p>
         </div>
 
-        <span className="date-label">Benchmark Results</span>
+        <button
+          type="button"
+          className="view-button"
+          onClick={loadPerformanceResults}
+          disabled={loading}
+        >
+          {loading ? 'Refreshing...' : '↻ Refresh Results'}
+        </button>
       </div>
 
-      <div className="stats-grid">
-        <StatCard
-          icon="⇄"
-          title="Total Transactions"
-          value={formatNumber(totalTransactions)}
-          note="Across all benchmark runs"
-        />
+      {error && (
+        <div className="panel">
+          <p className="form-error">{error}</p>
+          {results.length > 0 && (
+            <p className="panel-subtitle">
+              Previously loaded results are still displayed.
+            </p>
+          )}
+          <button
+            type="button"
+            className="view-button"
+            onClick={loadPerformanceResults}
+            disabled={loading}
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
-        <StatCard
-          icon="✓"
-          title="Successful"
-          value={formatNumber(totalSuccessful)}
-          note={`${formatNumber(totalFailed)} failed transactions`}
-        />
+      {loading && results.length === 0 ? (
+        <div className="panel">
+          <h3>Loading Performance Report</h3>
+          <p>Fetching benchmark results from the performance database...</p>
+        </div>
+      ) : results.length === 0 ? (
+        <div className="panel">
+          <h3>No Benchmark Results</h3>
+          <p>No benchmark records are currently available.</p>
+        </div>
+      ) : (
+        <>
+          <div className="panel" style={{ marginBottom: '22px' }}>
+            <div className="panel-heading">
+              <div>
+                <h3>Latest Benchmark Execution</h3>
+                <p>Execution timestamp recorded by the database</p>
+              </div>
+              <span className="date-label">Latest Run</span>
+            </div>
 
-        <StatCard
-          icon="⚡"
-          title="Best TPS"
-          value={formatNumber(bestResult?.throughput_tps, 2)}
-          note={`With ${bestResult?.worker_count ?? '—'} workers`}
-        />
-
-        <StatCard
-          icon="♙"
-          title="Worker Configurations"
-          value={results.length}
-          note="Recorded benchmark runs"
-        />
-      </div>
-
-      <div className="panel" style={{ marginTop: '25px' }}>
-        <div className="panel-heading">
-          <div>
-            <h3>Worker Performance Comparison</h3>
-            <p>Results loaded from the performance database</p>
+            <h2>{formatDateTime(latestResult?.created_at)}</h2>
+            <p className="panel-subtitle">
+              Benchmark: {latestResult?.benchmark_name || '—'}
+              {' · '}
+              Workers: {latestResult?.worker_count ?? '—'}
+            </p>
           </div>
-        </div>
 
-        <div className="table-wrapper">
-          <table>
-            <thead>
-              <tr>
-                <th>Workers</th>
-                <th>Transactions</th>
-                <th>Successful</th>
-                <th>Failed</th>
-                <th>Time (seconds)</th>
-                <th>TPS</th>
-              </tr>
-            </thead>
-
-            <tbody>
-              {results.map((item) => (
-                <tr
-                  key={`${item.benchmark_name}-${item.worker_count}`}
-                >
-                  <td>{item.worker_count}</td>
-                  <td>{formatNumber(item.total_transactions)}</td>
-                  <td>{formatNumber(item.success_count)}</td>
-
-                  <td>
-                    <span
-                      className={`status ${
-                        Number(item.failed_count) === 0
-                          ? 'success'
-                          : 'failed'
-                      }`}
-                    >
-                      {formatNumber(item.failed_count)}
-                    </span>
-                  </td>
-
-                  <td>
-                    {formatNumber(item.duration_seconds, 3)}
-                  </td>
-
-                  <td className="amount">
-                    {formatNumber(item.throughput_tps, 2)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div className="panel" style={{ marginTop: '20px' }}>
-        <div className="panel-heading">
-          <div>
-            <h3>Throughput Analysis</h3>
-            <p>Transactions processed per second by worker count</p>
+          <div className="stats-grid">
+            <StatCard
+              icon="⇄"
+              title="Total Transactions"
+              value={formatNumber(totalTransactions)}
+              note="Across all recorded benchmark runs"
+            />
+            <StatCard
+              icon="✓"
+              title="Successful"
+              value={formatNumber(totalSuccessful)}
+              note={`${formatNumber(totalFailed)} failed transactions`}
+            />
+            <StatCard
+              icon="⚡"
+              title="Best TPS"
+              value={formatNumber(bestResult?.throughput_tps, 2)}
+              note={`With ${bestResult?.worker_count ?? '—'} workers`}
+            />
+            <StatCard
+              icon="♙"
+              title="Worker Configurations"
+              value={results.length}
+              note="Recorded benchmark runs"
+            />
           </div>
-        </div>
 
-        <div style={{ display: 'grid', gap: '22px', padding: '15px 0' }}>
-          {results
-            .slice()
-            .sort(
-              (a, b) => Number(a.worker_count) - Number(b.worker_count)
-            )
-            .map((item) => {
-              const tps = Number(item.throughput_tps || 0)
-              const width = Math.max(0, Math.min(100, (tps / maxTPS) * 100))
+          <div className="panel" style={{ marginTop: '25px' }}>
+            <div className="panel-heading">
+              <div>
+                <h3>Worker Performance Comparison</h3>
+                <p>Execution duration, success counts and throughput</p>
+              </div>
+            </div>
 
-              return (
-                <div key={`${item.benchmark_name}-${item.worker_count}-chart`}>
-                  <div
-                    style={{
+            <div className="table-wrapper">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Workers</th>
+                    <th>Transactions</th>
+                    <th>Successful</th>
+                    <th>Failed</th>
+                    <th>Duration (sec)</th>
+                    <th>TPS</th>
+                    <th>Execution Date &amp; Time</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sortedByWorkers.map(item => (
+                    <tr key={`${item.benchmark_name}-${item.worker_count}`}>
+                      <td>{item.worker_count}</td>
+                      <td>{formatNumber(item.total_transactions)}</td>
+                      <td>{formatNumber(item.success_count)}</td>
+                      <td>
+                        <span className={`status ${
+                          Number(item.failed_count) === 0 ? 'success' : 'failed'
+                        }`}>
+                          {formatNumber(item.failed_count)}
+                        </span>
+                      </td>
+                      <td>{formatNumber(item.duration_seconds, 3)}</td>
+                      <td className="amount">
+                        <strong>{formatNumber(item.throughput_tps, 2)}</strong>
+                      </td>
+                      <td>{formatDateTime(item.created_at)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="panel" style={{ marginTop: '22px' }}>
+            <div className="panel-heading">
+              <div>
+                <h3>Worker Throughput Comparison</h3>
+                <p>Transactions processed per second (TPS); longer bars indicate higher throughput</p>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gap: '22px', padding: '15px 0' }}>
+              {sortedByWorkers.map(item => {
+                const tps = Number(item.throughput_tps || 0)
+                const width = Math.max(0, Math.min(100, (tps / maxTPS) * 100))
+                const isBest = item === bestResult
+
+                return (
+                  <div key={`${item.benchmark_name}-${item.worker_count}-chart`}>
+                    <div style={{
                       display: 'flex',
                       justifyContent: 'space-between',
                       alignItems: 'center',
                       gap: '12px',
                       marginBottom: '8px',
-                    }}
-                  >
-                    <strong>{item.worker_count} Workers</strong>
-                    <strong>{formatNumber(tps, 2)} TPS</strong>
-                  </div>
+                    }}>
+                      <strong>
+                        {item.worker_count} Workers {isBest ? '★ Best' : ''}
+                      </strong>
+                      <strong>{formatNumber(tps, 2)} TPS</strong>
+                    </div>
 
-                  <div
-                    role="progressbar"
-                    aria-label={`${item.worker_count} workers throughput`}
-                    aria-valuemin={0}
-                    aria-valuemax={maxTPS}
-                    aria-valuenow={tps}
-                    style={{
-                      height: '13px',
-                      background: '#e8edf5',
-                      borderRadius: '20px',
-                      overflow: 'hidden',
-                    }}
-                  >
                     <div
+                      role="progressbar"
+                      aria-label={`${item.worker_count} workers throughput`}
+                      aria-valuemin={0}
+                      aria-valuemax={maxTPS}
+                      aria-valuenow={tps}
                       style={{
+                        height: '16px',
+                        background: '#e8edf5',
+                        borderRadius: '20px',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <div style={{
                         width: `${width}%`,
                         height: '100%',
-                        background: 'linear-gradient(90deg, #4776e6, #6c5ce7)',
+                        background: isBest
+                          ? 'linear-gradient(90deg, #159b75, #27ae60)'
+                          : 'linear-gradient(90deg, #4776e6, #6c5ce7)',
                         borderRadius: '20px',
                         transition: 'width 0.5s ease',
-                      }}
-                    />
+                      }} />
+                    </div>
+
+                    <p className="panel-subtitle" style={{ marginTop: '6px' }}>
+                      {isBest
+                        ? 'Highest throughput in this recorded test'
+                        : `${formatNumber(getDifferenceFromBest(item), 2)}% below the highest recorded throughput`}
+                    </p>
                   </div>
-                </div>
-              )
-            })}
-        </div>
-      </div>
+                )
+              })}
+            </div>
+          </div>
 
-      <div className="panel" style={{ marginTop: '20px' }}>
-        <h3>Performance Analysis</h3>
+          <div className="panel" style={{ marginTop: '22px' }}>
+            <h3>Performance Analysis &amp; Insights</h3>
 
-        <p>
-          {bestResult
-            ? `${formatNumber(
-                bestResult.throughput_tps,
-                2
-              )} transactions per second was the highest recorded throughput, achieved with ${bestResult.worker_count} workers.`
-            : 'No benchmark analysis is available.'}
-        </p>
+            {bestResult && (
+              <>
+                <p>
+                  <strong>
+                    {bestResult.worker_count} workers achieved the highest
+                    recorded throughput of {formatNumber(bestResult.throughput_tps, 2)} TPS.
+                  </strong>
+                </p>
 
-        <p>
-          Compare the results across worker configurations to observe
-          how increasing concurrency affects throughput.
-        </p>
+                <p>
+                  This means that, among the configurations tested in this run,
+                  {` ${bestResult.worker_count} workers `}processed the most
+                  transactions per second.
+                </p>
 
-        <p>
-          These figures are saved benchmark results from the separate
-          performance database, not live banking transaction counts.
-        </p>
-      </div>
+                <h4>Comparison with other configurations</h4>
+                {sortedByThroughput.slice(1).map(item => (
+                  <p key={`${item.benchmark_name}-${item.worker_count}-analysis`}>
+                    {item.worker_count} workers achieved{' '}
+                    {formatNumber(item.throughput_tps, 2)} TPS, which is{' '}
+                    {formatNumber(getDifferenceFromBest(item), 2)}% below the
+                    best recorded throughput.
+                  </p>
+                ))}
+
+                <h4>Why more workers may not improve throughput</h4>
+                <p>
+                  Adding workers can increase concurrency, but it can also add
+                  thread-scheduling overhead, database connection contention,
+                  and competition for CPU or other shared resources. These
+                  effects may offset the benefit of additional workers.
+                </p>
+                <p>
+                  These are possible explanations, not proven causes from this
+                  benchmark alone. The results do not establish the exact
+                  bottleneck.
+                </p>
+              </>
+            )}
+
+            <div style={{
+              marginTop: '18px',
+              padding: '14px',
+              background: '#f3f5fa',
+              borderRadius: '10px',
+            }}>
+              <strong>Testing recommendation</strong>
+              <p>
+                Repeat each worker configuration several times under similar
+                conditions. Compare average throughput and variation before
+                choosing a configuration for production.
+              </p>
+            </div>
+
+            <p className="panel-subtitle" style={{ marginTop: '15px' }}>
+              These are saved benchmark results from the separate performance
+              database, not live banking transaction counts. Refresh reloads
+              saved results; it does not start a new benchmark.
+            </p>
+          </div>
+        </>
+      )}
     </section>
   )
 }
 
 export default AdminDashboard
+

@@ -1,8 +1,13 @@
 package com.banking.bankingtransactionsystem.service;
 
+import com.banking.bankingtransactionsystem.auth.AppUserRepository;
+import com.banking.bankingtransactionsystem.controller.CreateCustomerRequest;
 import com.banking.bankingtransactionsystem.model.Customer;
 import com.banking.bankingtransactionsystem.repository.CustomerRepository;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
@@ -10,35 +15,46 @@ import java.util.List;
 public class CustomerService {
 
     private final CustomerRepository customerRepository;
+    private final AppUserRepository appUserRepository;
+    private final PasswordEncoder passwordEncoder;
 
-    public CustomerService(CustomerRepository customerRepository) {
+    public CustomerService(CustomerRepository customerRepository,
+                           AppUserRepository appUserRepository,
+                           PasswordEncoder passwordEncoder) {
         this.customerRepository = customerRepository;
+        this.appUserRepository = appUserRepository;
+        this.passwordEncoder = passwordEncoder;
     }
 
-    public void registerCustomer(Customer customer) {
+    @Transactional
+    public void registerCustomer(CreateCustomerRequest request) {
+        String fullName = request.getFullName().trim();
+        String email = request.getEmail().trim();
+        String phone = request.getPhone().trim();
+        String username = request.getUsername().trim();
 
-        if (customer.getFullName() == null ||
-                customer.getFullName().isBlank()) {
-            throw new IllegalArgumentException("Customer name is required");
+        if (customerRepository.existsByEmail(email)) {
+            throw new IllegalArgumentException("Customer email already exists");
+        }
+        if (appUserRepository.existsByUsername(username)) {
+            throw new IllegalArgumentException("Username already exists. Please choose another username.");
         }
 
-        if (customer.getEmail() == null ||
-                customer.getEmail().isBlank()) {
-            throw new IllegalArgumentException("Email is required");
-        }
+        Customer customer = new Customer();
+        customer.setFullName(fullName);
+        customer.setEmail(email);
+        customer.setPhone(phone);
+        customer.setAddress(request.getAddress() == null ? null : request.getAddress().trim());
 
-        if (!customer.getEmail().matches(
-                "^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+$")) {
-            throw new IllegalArgumentException("Invalid email address");
-        }
+        Long customerId = customerRepository.save(customer);
+        String passwordHash = passwordEncoder.encode(request.getPassword());
 
-        if (customerRepository.existsByEmail(customer.getEmail())) {
-            throw new IllegalArgumentException(
-                    "Customer email already exists"
-            );
+        try {
+            appUserRepository.createUser(username, passwordHash, "CUSTOMER", customerId);
+        } catch (DuplicateKeyException ex) {
+            // Runtime exception causes @Transactional to roll back the customer insert too.
+            throw new IllegalArgumentException("Username or customer login already exists.", ex);
         }
-
-        customerRepository.save(customer);
     }
 
     public List<Customer> getAllCustomers() {
@@ -47,10 +63,7 @@ public class CustomerService {
 
     public Customer getCustomerById(Long customerId) {
         return customerRepository.findById(customerId)
-                .orElseThrow(() ->
-                        new IllegalArgumentException(
-                                "Customer not found with ID: " + customerId
-                        )
-                );
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Customer not found with ID: " + customerId));
     }
 }

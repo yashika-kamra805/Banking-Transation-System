@@ -1,9 +1,9 @@
-# Banking Transaction Processing System
+# Finora – Banking Transaction Processing System
 # Performance Benchmark Report
 
 ## 1. Objective
 
-Evaluate the transaction processing performance of the banking application under different concurrency levels.
+Evaluate the transaction-processing performance of the banking application under different concurrency levels.
 
 ## 2. Test Configuration
 
@@ -19,7 +19,10 @@ Evaluate the transaction processing performance of the banking application under
 | Worker configurations | 1, 5, 10, 20 |
 | Transaction type | Deposit |
 | Transaction amount | ₹1.00 |
-| Benchmark database | banking_performance_db |
+| Performance results database | `banking_performance_db` |
+| Main application database | `banking_db` |
+
+**Database clarification:** `banking_performance_db` stores the benchmark result records. The benchmark transaction deposits in the recorded run were applied to the main application database, `banking_db`. The benchmark results database and the database receiving the simulated deposits serve different purposes.
 
 ## 3. Benchmark Results
 
@@ -30,13 +33,19 @@ Evaluate the transaction processing performance of the banking application under
 | 10 | 50,000 | 50,000 | 0 | 107.0408 | 467.11 |
 | 20 | 50,000 | 50,000 | 0 | 112.1569 | 445.80 |
 
+TPS means transactions per second and is calculated as:
+
+\[
+\text{TPS} = \frac{\text{Successful transactions}}{\text{Execution time in seconds}}
+\]
+
 ## 4. Overall Results
 
 - Total transactions processed: 200,000
 - Successful transactions: 200,000
 - Failed transactions reported by the benchmark: 0
 - Overall success rate: 100%
-- Best throughput: 468.94 transactions per second
+- Best throughput: approximately 468.94 transactions per second
 - Best worker configuration: 5 workers
 
 ## 5. Performance Analysis
@@ -45,11 +54,11 @@ The single-worker configuration achieved approximately 141.67 TPS.
 
 Increasing concurrency to five workers improved throughput to approximately 468.94 TPS.
 
-The ten-worker configuration achieved similar throughput at 467.11 TPS.
+The ten-worker configuration achieved similar throughput at approximately 467.11 TPS.
 
-The twenty-worker configuration achieved 445.80 TPS, showing that additional worker threads did not improve throughput.
+The twenty-worker configuration achieved approximately 445.80 TPS, showing that additional worker threads did not improve throughput in this test.
 
-Five workers provided the best measured performance in this test environment.
+Five workers provided the best measured performance in this test environment. The results suggest that the workload reached a throughput limit beyond five workers; identifying the precise bottleneck would require additional measurements of database query execution, lock waits, connection-pool utilization, and thread scheduling.
 
 ## 6. Database Verification
 
@@ -57,13 +66,14 @@ The four dedicated benchmark accounts were checked after testing.
 
 Each account started with ₹100,000 and received ₹50,100 in deposits, including the preliminary trials.
 
-Final balance per benchmark account: ₹150,100.
+- Final balance per benchmark account: ₹150,100.
+- The transaction records and account balances were checked using MySQL queries.
 
-The transaction records and account balances were checked using MySQL queries.
+These balance figures include the preliminary trials and should not be interpreted as only the 50,000 transactions from one worker configuration.
 
 ## 7. Conclusion
 
-The performance benchmark successfully processed 200,000 transactions across four worker configurations, with zero reported failures.
+The recorded performance benchmark processed 200,000 transactions across four worker configurations, with zero failures reported by the benchmark.
 
 The best measured throughput was approximately 468.94 transactions per second using five worker threads.
 
@@ -71,17 +81,16 @@ Further investigation of database query execution, locking, connection-pool util
 
 ## 8. Important Notes
 
-These results represent the tested local development environment. They should not be treated as production capacity measurements.
-
-The benchmark used deposit operations and four dedicated accounts. Results may differ for transfers, withdrawals, different hardware, or production workloads.
+- These results represent the tested local development environment. They should not be treated as production capacity measurements.
+- The benchmark used deposit operations and four dedicated accounts.
+- Results may differ for transfers, withdrawals, different hardware, or production workloads.
+- The report documents previously recorded results; it does not require another benchmark run.
 
 ## 9. SQL EXPLAIN Analysis
 
-### Report 1: Top 10 Accounts by Transaction Volume
+The following observations summarize the execution plans reviewed for three reporting queries. The report records the plans and observations; the exact SQL statements and full `EXPLAIN` output should be retained in `database/performance-queries.sql` or accompanying evidence if they are required for submission.
 
-### Report 3: Daily Transaction Amount by Transaction Type
-
-### Report 5: Complete Transaction History for a Customer
+### 9.1 Report 1: Top 10 Accounts by Transaction Volume
 
 **Indexes available:**
 
@@ -101,7 +110,9 @@ The benchmark used deposit operations and four dedicated accounts. Results may d
 
 **Conclusion:**
 
-The customer and account lookups use their existing indexes effectively. The transaction join uses an OR condition to match source and destination accounts, making index selection more complicated. The current dataset is small, so no additional index was introduced based on this execution plan. The query can be evaluated further with a larger dataset.
+The customer and account lookups use their existing indexes. The transaction join uses an `OR` condition to match source and destination accounts, making index selection more complicated. The current dataset is small, so no additional index was introduced based on this execution plan. The query can be evaluated further with a larger dataset.
+
+### 9.2 Report 3: Daily Transaction Amount by Transaction Type
 
 **Execution plan observations:**
 
@@ -114,6 +125,8 @@ The customer and account lookups use their existing indexes effectively. The tra
 **Conclusion:**
 
 The query scans the transaction table to calculate daily transaction totals grouped by transaction type. The temporary table and filesort support the aggregation and ordering operations. Since the current dataset is small, no additional index was introduced based on this execution plan.
+
+### 9.3 Report 5: Complete Transaction History for a Customer
 
 **Indexes used:**
 

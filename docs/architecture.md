@@ -1,44 +1,53 @@
-# Banking Transaction Processing System — Architecture
+# Finora – Banking Transaction Processing System: Architecture
 
 ## 1. System Architecture
 
 ```mermaid
 flowchart TD
-    A[Client / Postman] --> B[Spring Boot Application]
+    A[React / Postman Client] --> B[Spring Boot Application]
+    B --> C[Security and JWT Filter]
+    C --> D[REST Controllers]
 
-    B --> C[REST Controllers]
+    D --> E[Customer Controller]
+    D --> F[Account Controller]
+    D --> G[Transaction Controller]
+    D --> H[Health Controller]
+    D --> I[Performance Report Controller]
 
-    C --> D[Customer Controller]
-    C --> E[Account Controller]
-    C --> F[Transaction Controller]
-    C --> G[Health Controller]
+    E --> J[Service Layer]
+    F --> J
+    G --> J
+    H --> K[Database Health Check]
+    I --> L[Performance Results Repository]
 
-    D --> H[Service Layer]
-    E --> H
-    F --> H
-    G --> I[Database Health Check]
+    J --> M[Repository / JDBC Layer]
+    M --> N[(MySQL: banking_db)]
 
-    H --> J[Repository / JDBC Layer]
-    J --> K[(MySQL Database)]
+    N --> O[Customers]
+    N --> P[Accounts]
+    N --> Q[Transactions]
+    N --> R[Transaction Audit]
+    N --> S[Failed Transactions]
+    N --> T[Idempotency Key Locks]
 
-    K --> L[Customers]
-    K --> M[Accounts]
-    K --> N[Transactions]
-    K --> O[Transaction Audit]
-    K --> P[Failed Transactions]
-    K --> Q[Idempotency Key Locks]
-
-    H --> R[Structured Logging]
+    J --> U[Structured JSON Logging]
+    V[Performance Test Runner] --> J
+    V --> W[(MySQL: banking_performance_db)]
+    L --> W
 ```
+
+The main application stores customer, account, transaction, audit, failure, and idempotency data in `banking_db`. Performance result records are stored in `banking_performance_db`. The benchmark workload uses the transaction-processing datasource configured by the performance runner; in the measured run documented in this project, transaction deposits were applied to the main `banking_db`.
 
 ## 2. Main Components
 
-1. **Client:** Sends HTTP requests using Postman.
-2. **Controller Layer:** Handles REST API requests and validates incoming data.
-3. **Service Layer:** Contains banking business logic for deposits, withdrawals, and transfers.
-4. **Repository / JDBC Layer:** Executes SQL operations using Spring JDBC and JdbcTemplate.
-5. **MySQL Database:** Stores customer, account, transaction, audit, failure, and idempotency records.
-6. **Structured Logging:** Records transaction operations, results, execution duration, and error information.
+1. **Client Layer:** The React/Vite frontend and Postman send HTTP requests to the backend.
+2. **Security Layer:** Spring Security and the JWT filter authenticate requests and apply role-based access rules.
+3. **Controller Layer:** REST controllers receive requests, validate input, and delegate work to the service layer.
+4. **Service Layer:** Contains the banking business logic for deposits, withdrawals, transfers, idempotency, and failure handling.
+5. **Repository / JDBC Layer:** Uses Spring JDBC and `JdbcTemplate` to execute database operations.
+6. **Main MySQL Database (`banking_db`):** Stores customer, account, transaction, audit, failure, and idempotency-lock records.
+7. **Performance Reporting:** The performance test runner executes the configured workload, while performance result records are persisted separately in `banking_performance_db` and exposed through the performance reporting API.
+8. **Structured Logging:** Logback with a Logstash encoder emits JSON logs containing transaction-processing details such as timestamp, operation, account, thread, result, duration, and error category.
 
 ## 3. Transaction Processing
 
@@ -47,76 +56,76 @@ The system supports:
 - Deposits
 - Withdrawals
 - Transfers
-- Account locking
+- Account-row locking
 - Idempotency handling
 - Transaction auditing
 - Failed transaction tracking
+- Structured transaction logging
+
+Successful balance updates, transaction records, and audit records are handled within the database transaction. Failed attempts are recorded through the failure-recording service using a separate transaction (`REQUIRES_NEW`), allowing the failure record to persist when the original transaction rolls back.
 
 ## 4. Transaction Lifecycle
-
-Every transaction follows a controlled processing sequence.
 
 ```mermaid
 flowchart TD
     A[Receive Transaction Request] --> B[Validate Request]
-    B --> C{Valid Request?}
+    B --> C{Request Valid?}
 
     C -->|No| D[Return Validation Error]
     C -->|Yes| E[Acquire Idempotency Key Lock]
 
-    E --> F{Duplicate Request?}
-    F -->|Yes| G[Return Existing Transaction]
-    F -->|No| H[Begin Database Transaction]
+    E --> F{Previously Processed Key?}
+    F -->|Yes, matching request| G[Return Existing Transaction]
+    F -->|Yes, different request details| H[Reject Key Reuse]
+    F -->|No| I[Begin Database Transaction]
 
-    H --> I[Lock Required Account Rows]
-    I --> J[Validate Account and Balance]
+    I --> J[Lock Required Account Rows]
+    J --> K[Validate Account and Balance]
+    K --> L{Business Rules Satisfied?}
 
-    J --> K{Transaction Valid?}
-    K -->|No| L[Record Failed Transaction]
-    L --> M[Rollback Database Transaction]
+    L -->|No| M[Record Failure in Separate Transaction]
+    M --> N[Roll Back Original Transaction]
+    L -->|Yes| O[Apply Balance Update]
+    O --> P[Save Transaction Record]
+    P --> Q[Save Audit Record]
+    Q --> R[Commit Database Transaction]
+    R --> S[Return Successful Response]
 
-    K -->|Yes| N[Apply Balance Update]
-    N --> O[Save Transaction Record]
-    O --> P[Save Audit Record]
-    P --> Q[Commit Database Transaction]
-    Q --> R[Return Successful Response]
-
-    D --> S[Log Result]
-    G --> S
-    M --> S
-    R --> S
+    D --> T[Write Structured Log]
+    G --> T
+    H --> T
+    N --> T
+    S --> T
 ```
 
 ### Lifecycle Explanation
 
 1. **Receive:** The controller receives a transaction request.
-2. **Validate:** Request fields, transaction amount, and account identifiers are validated.
-3. **Idempotency:** The system checks the idempotency key to prevent duplicate transaction processing.
-4. **Lock:** Required account rows are locked before balance modifications.
-5. **Business Validation:** The system checks account existence and sufficient balance.
-6. **Apply:** The account balance is updated if the transaction is valid.
-7. **Audit:** A transaction record and corresponding audit record are saved.
-8. **Commit:** The database transaction is committed after successful processing.
-9. **Failure Handling:** Invalid or unsuccessful transactions are handled through exceptions, rollback, and failed transaction tracking.
-10. **Logging:** Transaction outcomes and processing details are recorded using structured logs.
+2. **Validate:** Request fields, amount, and account identifiers are validated.
+3. **Idempotency:** The service uses the idempotency key to prevent a repeated request from applying the same operation twice. Reuse of a key with different transaction details is rejected.
+4. **Lock:** The required account rows are locked before balance changes are made.
+5. **Business Validation:** The service checks account validity and, for withdrawals and transfers, sufficient available balance.
+6. **Apply:** If the business rules pass, the account balance is updated.
+7. **Persist:** The transaction record and its audit record are saved.
+8. **Commit:** The database transaction commits the successful balance and record changes together.
+9. **Failure Handling:** A business-rule failure is recorded in `failed_transactions` through a separate transaction, while the original transaction is rolled back.
+10. **Logging:** The application writes structured JSON logs for transaction outcomes and processing details.
 
 ## 5. Concurrency Control Strategy
 
 The system uses **pessimistic locking** with MySQL's `SELECT ... FOR UPDATE`.
 
-When a transaction needs to modify an account balance, the corresponding account row is locked until the database transaction completes.
+When a transaction needs to modify an account balance, the corresponding account row is locked until the database transaction completes. This prevents two concurrent operations from reading the same available balance and both spending it.
 
 ### Transfer Locking
 
-For transfers involving two accounts, account rows are locked in ascending account ID order.
-
-This consistent locking order helps reduce the risk of deadlocks.
+For transfers involving two accounts, account rows are locked in ascending account ID order. Using a consistent lock order helps reduce the risk of deadlocks when concurrent transfers involve the same pair of accounts in opposite directions.
 
 ### Benefits
 
-- Prevents simultaneous transactions from incorrectly modifying the same account balance.
-- Helps maintain accurate account balances.
-- Ensures transaction processing remains consistent under concurrent requests.
+- Prevents conflicting concurrent updates to the same account balance.
+- Helps maintain accurate balances and prevents an account balance from becoming negative.
+- Keeps balance changes consistent with the corresponding transaction records.
 
 ### Trade-off
 
@@ -124,13 +133,13 @@ Pessimistic locking can reduce throughput when many transactions compete for the
 
 ## 6. Idempotency Handling
 
-Each transaction request contains a unique idempotency key.
+Transaction requests include a unique idempotency key. The system uses an idempotency-key lock and checks for an existing transaction associated with that key before applying a new operation.
 
-The system uses an idempotency key lock and checks existing transaction records before processing a request.
-
-- If the same key and request are received again, the existing transaction is returned.
+- If the same key and matching request are received again, the existing transaction is returned.
 - If the same key is reused with different transaction details, the request is rejected.
-- This prevents duplicate requests from applying the same balance update more than once.
+- A repeated request does not apply a second balance update.
+
+The database uniqueness constraint on the idempotency key provides an additional integrity safeguard.
 
 ## 7. Transaction Failure Handling
 
@@ -138,30 +147,49 @@ The system handles transaction failures using custom exceptions and a global exc
 
 Examples include:
 
-- Insufficient balance.
+- Insufficient account balance.
 - Account not found.
-- Duplicate transaction.
+- Duplicate or reused idempotency key.
 - Invalid transaction request.
 
-Failed transaction attempts are stored in the `failed_transactions` table using a separate database transaction.
+Failed transaction attempts are stored in the `failed_transactions` table by the failure-recording service using `Propagation.REQUIRES_NEW`. This separate transaction allows a failure record to survive rollback of the original transaction.
 
-Successful transactions are recorded in the transaction and audit tables.
+The `transaction_id` can be `NULL` when the failure occurs before a transaction row is created. The failure record stores the error message, outcome (such as `FAILED` or `REJECTED`), and attempt timestamp.
 
-## 8. Performance Testing
+Successful transactions are recorded in the `transactions` and `transaction_audit` tables.
 
-The performance testing component executes concurrent deposits using 1, 5, 10, and 20 worker threads against a separate performance database.
+## 8. Structured Logging
 
-The benchmark processes 50,000 transactions per worker configuration.
+The application uses Logback with `LogstashEncoder` to write structured JSON logs.
+
+The logs include fields such as:
+
+- Timestamp
+- Transaction ID, when a transaction record exists
+- Account ID
+- Thread name
+- Operation
+- Result (`SUCCESS`, `FAILED`, or `REJECTED`)
+- Processing duration
+- Error category for unsuccessful operations
+
+For a rejected operation that fails before a transaction record is created, a transaction ID may not be available. The error category and account/operation context are still logged. Sensitive information such as passwords, JWT signing secrets, and authentication tokens must not be logged.
+
+## 9. Performance Testing
+
+The performance test runner measures transaction processing with 1, 5, 10, and 20 worker threads. Each recorded configuration processed 50,000 transactions. Performance result records are stored in `banking_performance_db` and are available through the performance reporting API.
+
+The results below are the previously recorded benchmark results; this architecture document does not trigger or require another benchmark run.
 
 ### Benchmark Results
 
-| Worker Threads | Successful Transactions | Failed Transactions | Execution Time (seconds) | TPS |
-|---:|---:|---:|---:|---:|
-| 1 | 50,000 | 0 | 352.94 | 141.67 |
-| 5 | 50,000 | 0 | 106.62 | 468.94 |
-| 10 | 50,000 | 0 | 107.04 | 467.11 |
-| 20 | 50,000 | 0 | 112.16 | 445.80 |
+| Worker Threads | Total Transactions | Successful Transactions | Failed Transactions | Execution Time (seconds) | TPS |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 50,000 | 50,000 | 0 | 352.94 | 141.67 |
+| 5 | 50,000 | 50,000 | 0 | 106.62 | 468.94 |
+| 10 | 50,000 | 50,000 | 0 | 107.04 | 467.11 |
+| 20 | 50,000 | 50,000 | 0 | 112.16 | 445.80 |
 
-Five workers achieved the highest throughput in the measured benchmark. Increasing the worker count beyond five did not improve throughput in this test.
+Five workers achieved the highest throughput in the measured benchmark. Increasing the worker count beyond five did not improve throughput in this test, indicating that additional concurrency did not provide a benefit under the measured workload.
 
 Refer to `performance-report.md` for the detailed benchmark results and analysis.

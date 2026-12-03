@@ -1,8 +1,9 @@
 
 package com.banking.bankingtransactionsystem.config;
 
+import jakarta.servlet.DispatcherType;
 import com.banking.bankingtransactionsystem.auth.JwtAuthenticationFilter;
-
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -17,6 +18,17 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 @EnableWebSecurity
 @EnableMethodSecurity
 public class SecurityConfig {
+    @Bean
+    public FilterRegistrationBean<JwtAuthenticationFilter>
+    jwtFilterRegistration(JwtAuthenticationFilter filter) {
+
+        FilterRegistrationBean<JwtAuthenticationFilter> registration =
+                new FilterRegistrationBean<>(filter);
+
+        registration.setEnabled(false);
+
+        return registration;
+    }
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
 
@@ -87,6 +99,7 @@ public class SecurityConfig {
                         ).hasRole("ADMIN")
 
                         // All remaining endpoints require authentication
+                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .anyRequest().authenticated()
                 )
 

@@ -2,6 +2,11 @@ package com.banking.bankingtransactionsystem.repository;
 
 import com.banking.bankingtransactionsystem.model.Customer;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
+
+import java.sql.PreparedStatement;
+import java.sql.Statement;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
@@ -35,20 +40,32 @@ public class CustomerRepository {
         return customer;
     };
 
-    public int save(Customer customer) {
+    public Long save(Customer customer) {
         String sql = """
                 INSERT INTO customers
                 (full_name, email, phone, address)
                 VALUES (?, ?, ?, ?)
                 """;
 
-        return jdbcTemplate.update(
-                sql,
-                customer.getFullName(),
-                customer.getEmail(),
-                customer.getPhone(),
-                customer.getAddress()
-        );
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbcTemplate.update(connection -> {
+            PreparedStatement statement = connection.prepareStatement(
+                    sql, Statement.RETURN_GENERATED_KEYS);
+            statement.setString(1, customer.getFullName());
+            statement.setString(2, customer.getEmail());
+            statement.setString(3, customer.getPhone());
+            statement.setString(4, customer.getAddress());
+            return statement;
+        }, keyHolder);
+
+        Number generatedKey = keyHolder.getKey();
+        if (generatedKey == null) {
+            throw new IllegalStateException("Could not retrieve the new customer ID");
+        }
+
+        Long customerId = generatedKey.longValue();
+        customer.setCustomerId(customerId);
+        return customerId;
     }
 
     public Optional<Customer> findById(Long customerId) {

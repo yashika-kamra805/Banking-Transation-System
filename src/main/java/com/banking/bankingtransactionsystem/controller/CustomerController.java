@@ -23,9 +23,9 @@ public class CustomerController {
 
     @PostMapping
     public ResponseEntity<String> registerCustomer(
-            @Valid @RequestBody Customer customer) {
+            @Valid @RequestBody CreateCustomerRequest request) {
 
-        customerService.registerCustomer(customer);
+        customerService.registerCustomer(request);
 
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body("Customer registered successfully");
