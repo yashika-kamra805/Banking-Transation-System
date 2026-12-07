@@ -449,7 +449,7 @@ function AdminDashboard({ user, onLogout }) {
                 </div>
               ) : (
                 <div className="balance-grid">
-                  {accounts.map((account, index) => {
+                  {accounts.slice(0, 10).map((account, index) => {
                     const id = getField(account, 'accountId', 'account_id')
                     const number = getField(account, 'accountNumber', 'account_number')
                     const balance = Number(getField(account, 'balance'))
@@ -1230,8 +1230,30 @@ function ReportsPage({ accounts, customers, transactions }) {
 
 
 
-  // Group technical failures by their stored reason. REJECTED business
-  // validations are deliberately excluded from this report.
+  // Classify technical failures into meaningful categories while retaining
+  // their original messages. REJECTED business validations are excluded.
+  function getFailureCategory(reason) {
+    const normalized = String(reason || '').toLowerCase()
+    const isTestOnly = normalized.includes('test only')
+    let category = 'Other technical failure'
+
+    if (normalized.includes('connection')) {
+      category = 'Database connection failure'
+    } else if (normalized.includes('constraint')) {
+      category = 'Database constraint failure'
+    } else if (normalized.includes('timeout') || normalized.includes('timed out')) {
+      category = 'Database timeout'
+    } else if (normalized.includes('database') && normalized.includes('processing')) {
+      category = 'Database processing failure'
+    } else if (normalized.includes('transaction') && normalized.includes('processing')) {
+      category = 'Transaction processing error'
+    } else if (normalized.includes('unexpected') || normalized.includes('system error')) {
+      category = 'Unexpected system error'
+    }
+
+    return isTestOnly ? `Test-only: ${category}` : category
+  }
+
   const failedReasonMap = new Map()
 
   transactions.forEach((transaction) => {
@@ -1244,6 +1266,7 @@ function ReportsPage({ accounts, customers, transactions }) {
       getField(transaction, 'description', 'errorMessage', 'error_message') ||
       'Unspecified technical failure'
     ).trim()
+    const category = getFailureCategory(reason)
     const timestamp = getField(
       transaction,
       'createdAt',
@@ -1252,12 +1275,14 @@ function ReportsPage({ accounts, customers, transactions }) {
       'attempted_at'
     )
 
-    const existing = failedReasonMap.get(reason) || {
-      reason,
+    const existing = failedReasonMap.get(category) || {
+      category,
+      reasons: new Set(),
       count: 0,
       latestOccurrence: null,
       latestTime: 0,
     }
+    existing.reasons.add(reason)
     existing.count += 1
 
     const parsedTime = timestamp ? new Date(timestamp).getTime() : 0
@@ -1265,12 +1290,16 @@ function ReportsPage({ accounts, customers, transactions }) {
       existing.latestTime = parsedTime
       existing.latestOccurrence = timestamp
     }
-    failedReasonMap.set(reason, existing)
+    failedReasonMap.set(category, existing)
   })
 
-  const failedReasonGroups = [...failedReasonMap.values()].sort(
-    (a, b) => b.count - a.count || a.reason.localeCompare(b.reason)
-  )
+  const failedReasonGroups = [...failedReasonMap.values()]
+    .map((group) => ({
+      ...group,
+      reasons: [...group.reasons].sort((a, b) => a.localeCompare(b)),
+    }))
+    .sort((a, b) => b.count - a.count || a.category.localeCompare(b.category))
+
   const totalFailedAttempts = failedReasonGroups.reduce(
     (total, group) => total + group.count,
     0
@@ -1340,7 +1369,67 @@ function ReportsPage({ accounts, customers, transactions }) {
         <span className="date-label">Live database data</span>
       </div>
 
-      <div className="panel">
+      <div className="report-card-grid" style={{
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
+        gap: '16px',
+        marginBottom: '22px',
+      }}>
+        {[
+          {
+            id: 'report-top-accounts',
+            title: 'Top 10 Accounts',
+            description: 'Accounts ranked by successful transaction volume',
+            icon: '🏦',
+          },
+          {
+            id: 'report-failed',
+            title: 'Failed Transactions',
+            description: 'Technical failures grouped by category',
+            icon: '⚠️',
+          },
+          {
+            id: 'report-daily',
+            title: 'Daily Transactions',
+            description: 'Daily transaction totals by type',
+            icon: '📊',
+          },
+          {
+            id: 'report-customer-history',
+            title: 'Customer History',
+            description: 'Transactions associated with a customer',
+            icon: '👤',
+          },
+          {
+            id: 'report-performance',
+            title: 'Performance Report',
+            description: 'Saved benchmark and throughput results',
+            icon: '⚡',
+          },
+        ].map((report) => (
+          <a
+            key={report.id}
+            href={`#${report.id}`}
+            style={{
+              display: 'block',
+              minHeight: '132px',
+              padding: '18px',
+              background: '#ffffff',
+              border: '1px solid #e5e0ed',
+              borderRadius: '12px',
+              textDecoration: 'none',
+              color: '#302b43',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
+            }}
+          >
+            <div style={{ fontSize: '24px', marginBottom: '10px' }}>{report.icon}</div>
+            <h3 style={{ margin: '0 0 7px', fontSize: '15px' }}>{report.title}</h3>
+            <p style={{ margin: 0, fontSize: '12px', color: '#817a98' }}>{report.description}</p>
+          </a>
+        ))}
+      </div>
+
+      <div className="panel" id="report-top-accounts">
         <div className="panel-heading">
           <div>
             <h3>Top 10 Accounts by Transaction Volume</h3>
@@ -1393,11 +1482,11 @@ function ReportsPage({ accounts, customers, transactions }) {
         </p>
       </div>
 
-      <div className="panel" style={{ marginTop: '22px' }}>
+      <div className="panel" id="report-failed" style={{ marginTop: '22px', scrollMarginTop: '24px' }}>
         <div className="panel-heading">
           <div>
-            <h3>Failed Transactions Grouped by Reason</h3>
-            <p>Technical failures grouped by the recorded error message. Rejected validation attempts are excluded.</p>
+            <h3>Failed Transactions Grouped by Category</h3>
+            <p>Technical failures are grouped into distinct categories. Original error messages remain visible for traceability; rejected business validations are excluded.</p>
           </div>
           <span className="date-label">{totalFailedAttempts} failed attempts</span>
         </div>
@@ -1409,15 +1498,21 @@ function ReportsPage({ accounts, customers, transactions }) {
             <table>
               <thead>
                 <tr>
-                  <th>Failure Reason</th>
+                  <th>Failure Category</th>
+                  <th>Recorded Error Message(s)</th>
                   <th>Occurrences</th>
                   <th>Latest Occurrence</th>
                 </tr>
               </thead>
               <tbody>
                 {failedReasonGroups.map((group) => (
-                  <tr key={group.reason}>
-                    <td>{group.reason}</td>
+                  <tr key={group.category}>
+                    <td>{group.category}</td>
+                    <td>
+                      <ul style={{ margin: 0, paddingLeft: '18px' }}>
+                        {group.reasons.map((reason) => <li key={reason}>{reason}</li>)}
+                      </ul>
+                    </td>
                     <td>{group.count.toLocaleString('en-IN')}</td>
                     <td>{formatReportDate(group.latestOccurrence)}</td>
                   </tr>
@@ -1427,11 +1522,11 @@ function ReportsPage({ accounts, customers, transactions }) {
           </div>
         )}
         <p className="panel-subtitle" style={{ marginTop: '14px' }}>
-          Test-only simulated technical failures, when present, are identified in their reason text. Business-rule rejections are not counted as failures.
+          Test-only records are labelled separately from production technical failures. Each distinct failure category is displayed separately, with the original message retained. Business-rule rejections are not counted as technical failures.
         </p>
       </div>
 
-      <div className="panel" style={{ marginTop: '22px' }}>
+      <div className="panel" id="report-daily" style={{ marginTop: '22px', scrollMarginTop: '24px' }}>
         <div className="panel-heading">
           <div>
             <h3>Daily Transaction Amount by Type</h3>
@@ -1471,7 +1566,7 @@ function ReportsPage({ accounts, customers, transactions }) {
         </p>
       </div>
 
-      <div className="panel" style={{ marginTop: '22px' }}>
+      <div className="panel" id="report-customer-history" style={{ marginTop: '22px', scrollMarginTop: '24px' }}>
         <div className="panel-heading">
           <div>
             <h3>Complete Transaction History for a Customer</h3>
@@ -1708,7 +1803,7 @@ function PerformanceReport() {
   }
 
   return (
-    <section className="page-placeholder">
+    <section className="page-placeholder" id="report-performance" style={{ scrollMarginTop: '24px' }}>
       <div className="welcome-section">
         <div>
           <h2>Performance Report</h2>
@@ -1983,4 +2078,3 @@ function PerformanceReport() {
 }
 
 export default AdminDashboard
-

@@ -2,11 +2,14 @@
 package com.banking.bankingtransactionsystem.config;
 
 import jakarta.servlet.DispatcherType;
+
 import com.banking.bankingtransactionsystem.auth.JwtAuthenticationFilter;
+
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -18,6 +21,15 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 @EnableWebSecurity
 @EnableMethodSecurity
 public class SecurityConfig {
+
+    private final JwtAuthenticationFilter jwtAuthenticationFilter;
+
+    public SecurityConfig(
+            JwtAuthenticationFilter jwtAuthenticationFilter
+    ) {
+        this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+    }
+
     @Bean
     public FilterRegistrationBean<JwtAuthenticationFilter>
     jwtFilterRegistration(JwtAuthenticationFilter filter) {
@@ -28,12 +40,6 @@ public class SecurityConfig {
         registration.setEnabled(false);
 
         return registration;
-    }
-
-    private final JwtAuthenticationFilter jwtAuthenticationFilter;
-
-    public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter) {
-        this.jwtAuthenticationFilter = jwtAuthenticationFilter;
     }
 
     @Bean
@@ -58,6 +64,12 @@ public class SecurityConfig {
                                 HttpMethod.POST,
                                 "/api/auth/login"
                         ).permitAll()
+
+                        // Customer-only transaction PIN setup
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/auth/transaction-pin/setup"
+                        ).hasRole("CUSTOMER")
 
                         // Public health endpoints
                         .requestMatchers(
@@ -98,8 +110,12 @@ public class SecurityConfig {
                                 "/api/transactions/**"
                         ).hasRole("ADMIN")
 
+                        // Allow error dispatches
+                        .dispatcherTypeMatchers(
+                                DispatcherType.ERROR
+                        ).permitAll()
+
                         // All remaining endpoints require authentication
-                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .anyRequest().authenticated()
                 )
 

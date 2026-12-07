@@ -8,6 +8,7 @@ public class AppUser {
     private Long userId;
     private String username;
     private String passwordHash;
+    private String transactionPinHash;
     private String role;
     private Long customerId;
     private boolean active;
@@ -50,6 +51,14 @@ public class AppUser {
 
     public void setPasswordHash(String passwordHash) {
         this.passwordHash = passwordHash;
+    }
+
+    public String getTransactionPinHash() {
+        return transactionPinHash;
+    }
+
+    public void setTransactionPinHash(String transactionPinHash) {
+        this.transactionPinHash = transactionPinHash;
     }
 
     public String getRole() {

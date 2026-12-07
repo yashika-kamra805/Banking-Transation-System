@@ -1,11 +1,23 @@
-<?xml version="1.0" encoding="UTF-8"?>
 <configuration>
-    <appender name="CONSOLE"
-              class="ch.qos.logback.core.ConsoleAppender">
+    <!--  Keep Spring Boot's default logging properties available.  -->
+    <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+    <!--  JSON console output: visible in IntelliJ's Run window.  -->
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
         <encoder class="net.logstash.logback.encoder.LogstashEncoder"/>
     </appender>
-
+    <!--  JSON file output: saved under the project root in ./logs/finora.log.  -->
+    <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>logs/finora.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>logs/finora.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
+            <maxFileSize>10MB</maxFileSize>
+            <maxHistory>30</maxHistory>
+            <totalSizeCap>1GB</totalSizeCap>
+        </rollingPolicy>
+        <encoder class="net.logstash.logback.encoder.LogstashEncoder"/>
+    </appender>
     <root level="INFO">
         <appender-ref ref="CONSOLE"/>
+        <appender-ref ref="FILE"/>
     </root>
 </configuration>

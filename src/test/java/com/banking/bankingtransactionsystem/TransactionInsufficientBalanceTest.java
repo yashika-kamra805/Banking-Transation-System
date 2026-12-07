@@ -1,4 +1,3 @@
-
 package com.banking.bankingtransactionsystem;
 
 import com.banking.bankingtransactionsystem.exception.InsufficientBalanceException;

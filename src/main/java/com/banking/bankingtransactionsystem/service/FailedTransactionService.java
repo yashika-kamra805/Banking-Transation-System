@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.util.Set;
 
 @Service
@@ -18,20 +19,37 @@ public class FailedTransactionService {
 
     public FailedTransactionService(
             FailedTransactionRepository failedTransactionRepository) {
-
         this.failedTransactionRepository = failedTransactionRepository;
     }
 
-    // Keeps compatibility with existing calls.
-    // Existing failures are recorded as FAILED.
+    // Backward-compatible method for existing callers.
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordFailure(Long transactionId, String errorMessage) {
-        recordFailure(transactionId, errorMessage, "FAILED");
+        recordFailure(
+                transactionId, null, null, null,
+                errorMessage, "FAILED"
+        );
+    }
+
+    // Backward-compatible method for existing callers.
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordFailure(
+            Long transactionId,
+            String errorMessage,
+            String outcome) {
+
+        recordFailure(
+                transactionId, null, null, null,
+                errorMessage, outcome
+        );
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordFailure(
             Long transactionId,
+            Long accountId,
+            String transactionType,
+            BigDecimal amount,
             String errorMessage,
             String outcome) {
 
@@ -46,6 +64,9 @@ public class FailedTransactionService {
 
         failedTransactionRepository.saveFailedTransaction(
                 transactionId,
+                accountId,
+                transactionType,
+                amount,
                 errorMessage,
                 normalizedOutcome
         );

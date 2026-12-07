@@ -1,12 +1,15 @@
-
 package com.banking.bankingtransactionsystem.model;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 public class FailedTransaction {
 
     private Long failedId;
     private Long transactionId;
+    private Long accountId;
+    private String transactionType;
+    private BigDecimal amount;
     private String errorMessage;
     private String outcome;
     private LocalDateTime attemptedAt;
@@ -28,6 +31,30 @@ public class FailedTransaction {
 
     public void setTransactionId(Long transactionId) {
         this.transactionId = transactionId;
+    }
+
+    public Long getAccountId() {
+        return accountId;
+    }
+
+    public void setAccountId(Long accountId) {
+        this.accountId = accountId;
+    }
+
+    public String getTransactionType() {
+        return transactionType;
+    }
+
+    public void setTransactionType(String transactionType) {
+        this.transactionType = transactionType;
+    }
+
+    public BigDecimal getAmount() {
+        return amount;
+    }
+
+    public void setAmount(BigDecimal amount) {
+        this.amount = amount;
     }
 
     public String getErrorMessage() {

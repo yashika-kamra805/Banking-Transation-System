@@ -205,6 +205,9 @@ public class TransactionService {
 
             failedTransactionService.recordFailure(
                     null,
+                    accountId,
+                    "DEPOSIT",
+                    amount,
                     ex.getMessage(),
                     outcome
             );
@@ -309,6 +312,9 @@ public class TransactionService {
 
             failedTransactionService.recordFailure(
                     null,
+                    accountId,
+                    "WITHDRAWAL",
+                    amount,
                     ex.getMessage(),
                     outcome
             );
@@ -438,6 +444,9 @@ public class TransactionService {
 
             failedTransactionService.recordFailure(
                     null,
+                    fromAccountId,
+                    "TRANSFER",
+                    amount,
                     ex.getMessage(),
                     outcome
             );

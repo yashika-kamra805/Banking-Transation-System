@@ -25,6 +25,9 @@ public class AppUserRepository {
         user.setUserId(rs.getLong("user_id"));
         user.setUsername(rs.getString("username"));
         user.setPasswordHash(rs.getString("password_hash"));
+        user.setTransactionPinHash(
+                rs.getString("transaction_pin_hash")
+        );
         user.setRole(rs.getString("role"));
 
         long customerId = rs.getLong("customer_id");
@@ -78,7 +81,9 @@ public class AppUserRepository {
 
     public boolean existsByUsername(String username) {
         String sql = "SELECT COUNT(*) FROM app_users WHERE username = ?";
-        Integer count = jdbcTemplate.queryForObject(sql, Integer.class, username);
+        Integer count = jdbcTemplate.queryForObject(
+                sql, Integer.class, username
+        );
         return count != null && count > 0;
     }
 
@@ -111,7 +116,9 @@ public class AppUserRepository {
 
     public List<AppUser> findAll() {
         String sql = """
-                SELECT *
+                SELECT user_id, username, password_hash, role,
+                       customer_id, active, created_at,
+                       NULL AS transaction_pin_hash
                 FROM app_users
                 ORDER BY user_id DESC
                 """;
@@ -127,5 +134,19 @@ public class AppUserRepository {
                 """;
 
         jdbcTemplate.update(sql, active, userId);
+    }
+
+    // Save the securely hashed transaction PIN
+    public void updateTransactionPinHash(
+            Long userId,
+            String transactionPinHash
+    ) {
+        String sql = """
+                UPDATE app_users
+                SET transaction_pin_hash = ?
+                WHERE user_id = ?
+                """;
+
+        jdbcTemplate.update(sql, transactionPinHash, userId);
     }
 }

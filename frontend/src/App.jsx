@@ -1,3 +1,4 @@
+
 import finoraLogo from './assets/Finora logo.png'
 import { useEffect, useState } from 'react'
 import AdminDashboard from './AdminDashboard'
@@ -201,7 +202,12 @@ function CustomerDashboard({ user, onLogout }) {
   const [loadingTransactions, setLoadingTransactions] = useState(false)
   const [error, setError] = useState('')
 
-  // Transaction form state
+  // Spending analytics state
+  const [analytics, setAnalytics] = useState(null)
+  const [analyticsYear, setAnalyticsYear] = useState(new Date().getFullYear())
+  const [analyticsLoading, setAnalyticsLoading] = useState(false)
+  const [analyticsError, setAnalyticsError] = useState('')
+
   const [transactionType, setTransactionType] = useState('DEPOSIT')
   const [amount, setAmount] = useState('')
   const [toAccountId, setToAccountId] = useState('')
@@ -210,17 +216,45 @@ function CustomerDashboard({ user, onLogout }) {
   const [transactionError, setTransactionError] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
 
+  // PIN setup and transaction confirmation state
+  const [pinStatusLoading, setPinStatusLoading] = useState(true)
+  const [pinConfigured, setPinConfigured] = useState(false)
+  const [pinSetupOpen, setPinSetupOpen] = useState(false)
+  const [setupPassword, setSetupPassword] = useState('')
+  const [newPin, setNewPin] = useState('')
+  const [confirmNewPin, setConfirmNewPin] = useState('')
+  const [pinSetupError, setPinSetupError] = useState('')
+  const [pinSetupSubmitting, setPinSetupSubmitting] = useState(false)
+
+  const [pinModalOpen, setPinModalOpen] = useState(false)
+  const [transactionPin, setTransactionPin] = useState('')
+  const [pendingTransaction, setPendingTransaction] = useState(null)
+
+  async function loadPinStatus() {
+    setPinStatusLoading(true)
+    try {
+      const response = await apiFetch('/api/auth/transaction-pin/status')
+      if (!response.ok) {
+        throw new Error(await readError(response, 'Unable to check transaction PIN status.'))
+      }
+      const result = await response.json()
+      const configured = Boolean(result.configured)
+      setPinConfigured(configured)
+      setPinSetupOpen(!configured)
+    } catch (err) {
+      setPinSetupError(err.message || 'Unable to check transaction PIN status.')
+    } finally {
+      setPinStatusLoading(false)
+    }
+  }
+
   async function loadAccounts() {
     setLoadingAccounts(true)
     setError('')
-
     try {
       const response = await apiFetch('/api/customer/accounts')
-
       if (!response.ok) {
-        throw new Error(
-          await readError(response, 'Unable to load your accounts.')
-        )
+        throw new Error(await readError(response, 'Unable to load your accounts.'))
       }
 
       const data = await response.json()
@@ -233,7 +267,6 @@ function CustomerDashboard({ user, onLogout }) {
             : []
 
       setAccounts(list)
-
       if (list.length > 0) {
         const firstId = getAccountId(list[0])
         setSelectedAccount((current) => {
@@ -260,16 +293,12 @@ function CustomerDashboard({ user, onLogout }) {
 
     setLoadingTransactions(true)
     setError('')
-
     try {
       const response = await apiFetch(
         `/api/customer/accounts/${encodeURIComponent(accountId)}/transactions`
       )
-
       if (!response.ok) {
-        throw new Error(
-          await readError(response, 'Unable to load account transactions.')
-        )
+        throw new Error(await readError(response, 'Unable to load account transactions.'))
       }
 
       const data = await response.json()
@@ -280,7 +309,6 @@ function CustomerDashboard({ user, onLogout }) {
           : Array.isArray(data?.transactions)
             ? data.transactions
             : []
-
       setTransactions(list)
     } catch (err) {
       setTransactions([])
@@ -290,9 +318,32 @@ function CustomerDashboard({ user, onLogout }) {
     }
   }
 
+  async function loadAnalytics(year = analyticsYear) {
+    setAnalyticsLoading(true)
+    setAnalyticsError('')
+    try {
+      const response = await apiFetch(`/api/customer/analytics?year=${year}`)
+      if (!response.ok) {
+        throw new Error(await readError(response, 'Unable to load spending analytics.'))
+      }
+      const data = await response.json()
+      setAnalytics(data)
+    } catch (err) {
+      setAnalytics(null)
+      setAnalyticsError(err.message || 'Unable to load spending analytics.')
+    } finally {
+      setAnalyticsLoading(false)
+    }
+  }
+
   useEffect(() => {
     loadAccounts()
+    loadPinStatus()
   }, [])
+
+  useEffect(() => {
+    loadAnalytics(analyticsYear)
+  }, [analyticsYear])
 
   useEffect(() => {
     if (selectedAccount) {
@@ -308,7 +359,49 @@ function CustomerDashboard({ user, onLogout }) {
     setDescription('')
   }
 
-  async function handleTransactionSubmit(event) {
+  async function handlePinSetup(event) {
+    event.preventDefault()
+    setPinSetupError('')
+
+    if (!/^\d{4}$/.test(newPin)) {
+      setPinSetupError('Your PIN must contain exactly four digits.')
+      return
+    }
+    if (newPin !== confirmNewPin) {
+      setPinSetupError('The PIN entries do not match.')
+      return
+    }
+
+    try {
+      setPinSetupSubmitting(true)
+      const response = await apiFetch('/api/auth/transaction-pin/setup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          loginPassword: setupPassword,
+          pin: newPin,
+          confirmPin: confirmNewPin,
+        }),
+      })
+
+      if (!response.ok) {
+        throw new Error(await readError(response, 'Unable to configure transaction PIN.'))
+      }
+
+      setPinConfigured(true)
+      setPinSetupOpen(false)
+      setSetupPassword('')
+      setNewPin('')
+      setConfirmNewPin('')
+      setPinSetupError('')
+    } catch (err) {
+      setPinSetupError(err.message || 'Unable to configure transaction PIN.')
+    } finally {
+      setPinSetupSubmitting(false)
+    }
+  }
+
+  function handleTransactionSubmit(event) {
     event.preventDefault()
     setTransactionError('')
     setSuccessMessage('')
@@ -319,7 +412,6 @@ function CustomerDashboard({ user, onLogout }) {
     }
 
     const numericAmount = Number(amount)
-
     if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
       setTransactionError('Please enter a valid amount greater than zero.')
       return
@@ -368,25 +460,40 @@ function CustomerDashboard({ user, onLogout }) {
       }
     }
 
+    setPendingTransaction({ endpoint, payload })
+    setTransactionPin('')
+    setPinModalOpen(true)
+  }
+
+  async function handlePinConfirmed(event) {
+    event.preventDefault()
+    setTransactionError('')
+
+    if (!/^\d{4}$/.test(transactionPin)) {
+      setTransactionError('Enter your four-digit transaction PIN.')
+      return
+    }
+    if (!pendingTransaction) {
+      setTransactionError('Transaction details are missing. Please try again.')
+      return
+    }
+
     try {
       setSubmitting(true)
-
-      const response = await apiFetch(endpoint, {
+      const response = await apiFetch(pendingTransaction.endpoint, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...pendingTransaction.payload,
+          transactionPin,
+        }),
       })
 
       if (!response.ok) {
-        throw new Error(
-          await readError(response, 'Transaction could not be completed.')
-        )
+        throw new Error(await readError(response, 'Transaction could not be completed.'))
       }
 
       const result = await response.json()
-
       setSuccessMessage(
         `${transactionType} completed successfully. Transaction ID: ${
           result.transactionId ?? result.transaction_id ?? '—'
@@ -394,18 +501,23 @@ function CustomerDashboard({ user, onLogout }) {
       )
 
       resetTransactionForm()
-
-      // Refresh account balances and selected account history.
+      setPinModalOpen(false)
+      setPendingTransaction(null)
       await loadAccounts()
       await loadTransactions(selectedAccount)
     } catch (err) {
-      setTransactionError(
-        err.message || 'Something went wrong. Please try again.'
-      )
+      setTransactionError(err.message || 'Something went wrong. Please try again.')
     } finally {
+      setTransactionPin('')
       setSubmitting(false)
     }
   }
+
+  const activeTransactionLabel = transactionType === 'WITHDRAW'
+    ? 'Withdrawal'
+    : transactionType === 'TRANSFER'
+      ? 'Transfer'
+      : 'Deposit'
 
   return (
     <div className="customer-admin-layout">
@@ -431,6 +543,9 @@ function CustomerDashboard({ user, onLogout }) {
           </a>
           <a className="nav-item" href="#customer-history">
             <span className="nav-icon">▥</span> Transaction History
+          </a>
+          <a className="nav-item" href="#customer-analytics">
+            <span className="nav-icon">◷</span> Spending Analytics
           </a>
         </nav>
 
@@ -459,326 +574,518 @@ function CustomerDashboard({ user, onLogout }) {
         </header>
 
         <section className="customer-content" id="customer-overview">
-        {/* Accounts section */}
-        <div className="welcome-section" id="customer-accounts">
-          <div>
-            <h2>My Accounts</h2>
-            <p>View your account details and transaction history.</p>
-          </div>
-
-          <button
-            type="button"
-            className="view-button"
-            onClick={loadAccounts}
-            disabled={loadingAccounts}
-          >
-            {loadingAccounts ? 'Refreshing...' : 'Refresh'}
-          </button>
-        </div>
-
-        {error && (
-          <div className="panel">
-            <p className="form-error">{error}</p>
-          </div>
-        )}
-
-        {loadingAccounts ? (
-          <div className="panel">
-            <p>Loading your accounts...</p>
-          </div>
-        ) : accounts.length === 0 ? (
-          <div className="panel">
-            <p>No accounts are linked to this customer.</p>
-          </div>
-        ) : (
-          <>
-            <div className="customer-account-grid">
-              {accounts.map((account, index) => {
-                const id = getAccountId(account)
-                const balance = Number(account.balance)
-
-                return (
-                  <button
-                    type="button"
-                    key={id ?? index}
-                    className={`customer-account-card ${
-                      String(selectedAccount) === String(id) ? 'selected' : ''
-                    }`}
-                    onClick={() => {
-                      setSelectedAccount(String(id ?? ''))
-                      setTransactionError('')
-                      setSuccessMessage('')
-                    }}
-                  >
-                    <span>
-                      {account.accountType ||
-                        account.account_type ||
-                        'Bank Account'}
-                    </span>
-
-                    <strong>
-                      {Number.isFinite(balance)
-                        ? `₹${balance.toLocaleString('en-IN', {
-                            minimumFractionDigits: 2,
-                            maximumFractionDigits: 2,
-                          })}`
-                        : 'Balance unavailable'}
-                    </strong>
-
-                    <small>
-                      Account: {account.accountNumber ||
-                        account.account_number ||
-                        id ||
-                        '—'}
-                    </small>
-                  </button>
-                )
-              })}
+          <div className="welcome-section" id="customer-accounts">
+            <div>
+              <h2>My Accounts</h2>
+              <p>View your account details and transaction history.</p>
             </div>
+            <button
+              type="button"
+              className="view-button"
+              onClick={loadAccounts}
+              disabled={loadingAccounts}
+            >
+              {loadingAccounts ? 'Refreshing...' : 'Refresh'}
+            </button>
+          </div>
 
-            {/* Transaction form */}
-            <div className="panel" id="customer-transaction">
-              <div className="panel-heading">
-                <div>
-                  <h3>Make a Transaction</h3>
-                  <p>Deposit, withdraw or transfer money.</p>
-                </div>
+          {error && <div className="panel"><p className="form-error">{error}</p></div>}
+
+          {loadingAccounts ? (
+            <div className="panel"><p>Loading your accounts...</p></div>
+          ) : accounts.length === 0 ? (
+            <div className="panel"><p>No accounts are linked to this customer.</p></div>
+          ) : (
+            <>
+              <div className="customer-account-grid">
+                {accounts.map((account, index) => {
+                  const id = getAccountId(account)
+                  const balance = Number(account.balance)
+                  return (
+                    <button
+                      type="button"
+                      key={id ?? index}
+                      className={`customer-account-card ${
+                        String(selectedAccount) === String(id) ? 'selected' : ''
+                      }`}
+                      onClick={() => {
+                        setSelectedAccount(String(id ?? ''))
+                        setTransactionError('')
+                        setSuccessMessage('')
+                      }}
+                    >
+                      <span>{account.accountType || account.account_type || 'Bank Account'}</span>
+                      <strong>
+                        {Number.isFinite(balance)
+                          ? `₹${balance.toLocaleString('en-IN', {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}`
+                          : 'Balance unavailable'}
+                      </strong>
+                      <small>
+                        Account: {account.accountNumber || account.account_number || id || '—'}
+                      </small>
+                    </button>
+                  )
+                })}
               </div>
 
-              <form
-                onSubmit={handleTransactionSubmit}
-                className="customer-form"
-              >
-                <div className="form-group">
-                  <label htmlFor="transaction-type">
-                    Transaction Type
-                  </label>
-
-                  <select
-                    id="transaction-type"
-                    value={transactionType}
-                    onChange={(event) => {
-                      setTransactionType(event.target.value)
-                      setTransactionError('')
-                      setSuccessMessage('')
-                    }}
-                    disabled={submitting}
-                  >
-                    <option value="DEPOSIT">Deposit</option>
-                    <option value="WITHDRAW">Withdraw</option>
-                    <option value="TRANSFER">Transfer</option>
-                  </select>
+              <div className="panel" id="customer-transaction">
+                <div className="panel-heading">
+                  <div>
+                    <h3>Make a Transaction</h3>
+                    <p>Deposit, withdraw or transfer money. A PIN is required to confirm.</p>
+                  </div>
                 </div>
 
-                <div className="form-group">
-                  <label htmlFor="source-account">Source Account</label>
-                  <select
-                    id="source-account"
-                    value={selectedAccount}
-                    onChange={(event) => {
-                      setSelectedAccount(event.target.value)
-                      setTransactionError('')
-                      setSuccessMessage('')
-                    }}
-                    disabled={submitting}
-                    required
-                  >
-                    {accounts.map((account) => {
-                      const id = getAccountId(account)
-                      return (
-                        <option key={id} value={id}>
-                          {account.accountNumber ||
-                            account.account_number ||
-                            `Account ${id}`}
-                        </option>
-                      )
-                    })}
-                  </select>
-                </div>
-
-                {transactionType === 'TRANSFER' && (
+                <form onSubmit={handleTransactionSubmit} className="customer-form">
                   <div className="form-group">
-                    <label htmlFor="destination-account">
-                      Destination Account ID
-                    </label>
+                    <label htmlFor="transaction-type">Transaction Type</label>
+                    <select
+                      id="transaction-type"
+                      value={transactionType}
+                      onChange={(event) => {
+                        setTransactionType(event.target.value)
+                        setTransactionError('')
+                        setSuccessMessage('')
+                      }}
+                      disabled={submitting}
+                    >
+                      <option value="DEPOSIT">Deposit</option>
+                      <option value="WITHDRAW">Withdraw</option>
+                      <option value="TRANSFER">Transfer</option>
+                    </select>
+                  </div>
+
+                  <div className="form-group">
+                    <label htmlFor="source-account">Source Account</label>
+                    <select
+                      id="source-account"
+                      value={selectedAccount}
+                      onChange={(event) => {
+                        setSelectedAccount(event.target.value)
+                        setTransactionError('')
+                        setSuccessMessage('')
+                      }}
+                      disabled={submitting}
+                      required
+                    >
+                      {accounts.map((account) => {
+                        const id = getAccountId(account)
+                        return (
+                          <option key={id} value={id}>
+                            {account.accountNumber || account.account_number || `Account ${id}`}
+                          </option>
+                        )
+                      })}
+                    </select>
+                  </div>
+
+                  {transactionType === 'TRANSFER' && (
+                    <div className="form-group">
+                      <label htmlFor="destination-account">Destination Account ID</label>
+                      <input
+                        id="destination-account"
+                        type="number"
+                        min="1"
+                        value={toAccountId}
+                        onChange={(event) => setToAccountId(event.target.value)}
+                        placeholder="Enter destination account ID"
+                        disabled={submitting}
+                        required
+                      />
+                      <small>Enter the account ID of the person receiving the money.</small>
+                    </div>
+                  )}
+
+                  <div className="form-group">
+                    <label htmlFor="transaction-amount">Amount (₹)</label>
                     <input
-                      id="destination-account"
+                      id="transaction-amount"
                       type="number"
-                      min="1"
-                      value={toAccountId}
-                      onChange={(event) => setToAccountId(event.target.value)}
-                      placeholder="Enter destination account ID"
+                      min="0.01"
+                      step="0.01"
+                      value={amount}
+                      onChange={(event) => setAmount(event.target.value)}
+                      placeholder="Enter amount"
                       disabled={submitting}
                       required
                     />
-                    <small>
-                      Enter the account ID of the person receiving the money.
-                    </small>
+                  </div>
+
+                  <div className="form-group">
+                    <label htmlFor="transaction-description">Description (Optional)</label>
+                    <input
+                      id="transaction-description"
+                      type="text"
+                      value={description}
+                      onChange={(event) => setDescription(event.target.value)}
+                      placeholder="Enter transaction description"
+                      disabled={submitting}
+                    />
+                  </div>
+
+                  {transactionError && <p className="form-error" role="alert">{transactionError}</p>}
+                  {successMessage && <p className="form-success" role="status">{successMessage}</p>}
+
+                  <button
+                    type="submit"
+                    className="login-submit"
+                    disabled={submitting || loadingAccounts || !selectedAccount || !pinConfigured}
+                  >
+                    {`Continue to ${activeTransactionLabel}`}
+                  </button>
+                </form>
+              </div>
+
+              <div className="panel customer-transactions-panel" id="customer-history">
+                <div className="panel-heading">
+                  <div>
+                    <h3>Transaction History</h3>
+                    <p>Account {selectedAccount || '—'}</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="view-button"
+                    onClick={() => loadTransactions(selectedAccount)}
+                    disabled={loadingTransactions}
+                  >
+                    {loadingTransactions ? 'Loading...' : 'Refresh History'}
+                  </button>
+                </div>
+
+                {loadingTransactions ? (
+                  <p>Loading transactions...</p>
+                ) : transactions.length === 0 ? (
+                  <p>No transactions found for this account.</p>
+                ) : (
+                  <div className="table-wrapper">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Transaction ID</th>
+                          <th>Type</th>
+                          <th>Amount</th>
+                          <th>Status</th>
+                          <th>Date</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {transactions.map((transaction, index) => {
+                          const id = transaction.transactionId ?? transaction.transaction_id
+                          const amountValue = Number(transaction.amount)
+                          const status = String(
+                            transaction.status || transaction.outcome || 'UNKNOWN'
+                          ).toUpperCase()
+                          const date = transaction.createdAt || transaction.created_at
+
+                          return (
+                            <tr key={id ?? index}>
+                              <td>{id ?? '—'}</td>
+                              <td>{transaction.transactionType || transaction.transaction_type || '—'}</td>
+                              <td>
+                                {Number.isFinite(amountValue)
+                                  ? `₹${amountValue.toLocaleString('en-IN', {
+                                      minimumFractionDigits: 2,
+                                      maximumFractionDigits: 2,
+                                    })}`
+                                  : '—'}
+                              </td>
+                              <td>
+                                <span className={`status ${status === 'SUCCESS' ? 'success' : 'failed'}`}>
+                                  {status}
+                                </span>
+                              </td>
+                              <td>{date ? new Date(date).toLocaleString('en-IN') : '—'}</td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
                   </div>
                 )}
+              </div>
+            </>
+          )}
 
-                <div className="form-group">
-                  <label htmlFor="transaction-amount">Amount (₹)</label>
-                  <input
-                    id="transaction-amount"
-                    type="number"
-                    min="0.01"
-                    step="0.01"
-                    value={amount}
-                    onChange={(event) => setAmount(event.target.value)}
-                    placeholder="Enter amount"
-                    disabled={submitting}
-                    required
-                  />
+          {/* Spending Analytics */}
+          <section className="panel customer-analytics-panel" id="customer-analytics">
+            <div className="panel-heading">
+              <div>
+                <h3>Spending Analytics</h3>
+                <p>Review your yearly deposits, withdrawals and transfers.</p>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'flex-end', gap: '10px', flexWrap: 'wrap' }}>
+                <div className="form-group" style={{ minWidth: '130px', marginBottom: 0 }}>
+                  <label htmlFor="analytics-year">Select Year</label>
+                  <select
+                    id="analytics-year"
+                    value={analyticsYear}
+                    onChange={(event) => setAnalyticsYear(Number(event.target.value))}
+                    disabled={analyticsLoading}
+                  >
+                    {Array.from({ length: 6 }, (_, index) => new Date().getFullYear() - index).map((year) => (
+                      <option key={year} value={year}>{year}</option>
+                    ))}
+                  </select>
                 </div>
-
-                <div className="form-group">
-                  <label htmlFor="transaction-description">
-                    Description (Optional)
-                  </label>
-                  <input
-                    id="transaction-description"
-                    type="text"
-                    value={description}
-                    onChange={(event) => setDescription(event.target.value)}
-                    placeholder="Enter transaction description"
-                    disabled={submitting}
-                  />
-                </div>
-
-                {transactionError && (
-                  <p className="form-error" role="alert">
-                    {transactionError}
-                  </p>
-                )}
-
-                {successMessage && (
-                  <p className="form-success" role="status">
-                    {successMessage}
-                  </p>
-                )}
-
-                <button
-                  type="submit"
-                  className="login-submit"
-                  disabled={submitting || loadingAccounts || !selectedAccount}
-                >
-                  {submitting
-                    ? 'Processing...'
-                    : `Confirm ${transactionType === 'WITHDRAW'
-                        ? 'Withdrawal'
-                        : transactionType === 'TRANSFER'
-                          ? 'Transfer'
-                          : 'Deposit'}`}
-                </button>
-              </form>
-            </div>
-
-            {/* Transaction history */}
-            <div className="panel customer-transactions-panel" id="customer-history">
-              <div className="panel-heading">
-                <div>
-                  <h3>Transaction History</h3>
-                  <p>Account {selectedAccount || '—'}</p>
-                </div>
-
                 <button
                   type="button"
                   className="view-button"
-                  onClick={() => loadTransactions(selectedAccount)}
-                  disabled={loadingTransactions}
+                  onClick={() => loadAnalytics(analyticsYear)}
+                  disabled={analyticsLoading}
                 >
-                  {loadingTransactions ? 'Loading...' : 'Refresh History'}
+                  {analyticsLoading ? 'Refreshing...' : 'Refresh'}
                 </button>
               </div>
+            </div>
 
-              {loadingTransactions ? (
-                <p>Loading transactions...</p>
-              ) : transactions.length === 0 ? (
-                <p>No transactions found for this account.</p>
-              ) : (
+            {analyticsLoading ? (
+              <p>Loading spending analytics...</p>
+            ) : analyticsError ? (
+              <p className="form-error" role="alert">{analyticsError}</p>
+            ) : analytics ? (
+              <>
+                <div className="customer-analytics-cards" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '14px', margin: '18px 0' }}>
+                  <div className="panel">
+                    <small>Total Deposits</small>
+                    <h2 style={{ color: '#16845b' }}>{formatRupees(analytics.totalDeposits)}</h2>
+                  </div>
+                  <div className="panel">
+                    <small>Total Withdrawals</small>
+                    <h2 style={{ color: '#c44747' }}>{formatRupees(analytics.totalWithdrawals)}</h2>
+                  </div>
+                  <div className="panel">
+                    <small>Total Transfers Sent</small>
+                    <h2>{formatRupees(analytics.totalTransfers)}</h2>
+                  </div>
+                  <div className="panel">
+                    <small>Net Cash Flow</small>
+                    <h2 style={{ color: Number(analytics.netCashFlow) < 0 ? '#c44747' : '#16845b' }}>
+                      {formatRupees(analytics.netCashFlow)}
+                    </h2>
+                    <small>Deposits minus withdrawals</small>
+                  </div>
+                </div>
+
+                <div className="panel" style={{ marginBottom: '18px' }}>
+                  <div className="panel-heading">
+                    <div>
+                      <h3>Monthly Cash Flow — {analytics.year}</h3>
+                      <p>Deposits compared with withdrawals</p>
+                    </div>
+                    <span>{(analytics.monthlySummary || []).reduce((total, month) => total + Number(month.transactionCount || 0), 0).toLocaleString('en-IN')} transactions</span>
+                  </div>
+                  <div style={{ display: 'grid', gap: '14px', marginTop: '18px' }}>
+                    {Array.from({ length: 12 }, (_, index) => {
+                      const monthNumber = index + 1
+                      const month = (analytics.monthlySummary || []).find((item) => Number(item.monthNumber) === monthNumber) || {}
+                      const deposits = Number(month.deposits || 0)
+                      const withdrawals = Number(month.withdrawals || 0)
+                      const maxValue = Math.max(deposits, withdrawals, 1)
+                      const monthLabel = new Date(analytics.year, index, 1).toLocaleString('en-IN', { month: 'short' })
+                      return (
+                        <div key={monthNumber} style={{ display: 'grid', gridTemplateColumns: '42px minmax(0, 1fr)', gap: '12px', alignItems: 'center' }}>
+                          <strong>{monthLabel}</strong>
+                          <div>
+                            <div style={{ height: '10px', background: '#e8edf5', borderRadius: '8px', overflow: 'hidden', marginBottom: '5px' }}>
+                              <div title={`Deposits ${formatRupees(deposits)}`} style={{ height: '100%', width: `${(deposits / maxValue) * 100}%`, background: '#16845b', borderRadius: '8px' }} />
+                            </div>
+                            <div style={{ height: '10px', background: '#e8edf5', borderRadius: '8px', overflow: 'hidden' }}>
+                              <div title={`Withdrawals ${formatRupees(withdrawals)}`} style={{ height: '100%', width: `${(withdrawals / maxValue) * 100}%`, background: '#c44747', borderRadius: '8px' }} />
+                            </div>
+                            <small style={{ display: 'block', marginTop: '4px' }}>
+                              In: {formatRupees(deposits)} · Out: {formatRupees(withdrawals)} · Transfers: {formatRupees(month.transfers || 0)}
+                            </small>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                  <div style={{ display: 'flex', gap: '18px', flexWrap: 'wrap', marginTop: '18px' }}>
+                    <span><span style={{ display: 'inline-block', width: '10px', height: '10px', background: '#16845b', borderRadius: '2px', marginRight: '6px' }} />Deposits</span>
+                    <span><span style={{ display: 'inline-block', width: '10px', height: '10px', background: '#c44747', borderRadius: '2px', marginRight: '6px' }} />Withdrawals</span>
+                  </div>
+                </div>
+
                 <div className="table-wrapper">
                   <table>
                     <thead>
-                      <tr>
-                        <th>Transaction ID</th>
-                        <th>Type</th>
-                        <th>Amount</th>
-                        <th>Status</th>
-                        <th>Date</th>
-                      </tr>
+                      <tr><th>Month</th><th>Deposits</th><th>Withdrawals</th><th>Transfers Sent</th><th>Transactions</th></tr>
                     </thead>
-
                     <tbody>
-                      {transactions.map((transaction, index) => {
-                        const id =
-                          transaction.transactionId ??
-                          transaction.transaction_id
-
-                        const amountValue = Number(transaction.amount)
-
-                        const status = String(
-                          transaction.status ||
-                            transaction.outcome ||
-                            'UNKNOWN'
-                        ).toUpperCase()
-
-                        const date =
-                          transaction.createdAt ||
-                          transaction.created_at
-
+                      {Array.from({ length: 12 }, (_, index) => {
+                        const monthNumber = index + 1
+                        const month = (analytics.monthlySummary || []).find((item) => Number(item.monthNumber) === monthNumber) || {}
                         return (
-                          <tr key={id ?? index}>
-                            <td>{id ?? '—'}</td>
-
-                            <td>
-                              {transaction.transactionType ||
-                                transaction.transaction_type ||
-                                '—'}
-                            </td>
-
-                            <td>
-                              {Number.isFinite(amountValue)
-                                ? `₹${amountValue.toLocaleString('en-IN', {
-                                    minimumFractionDigits: 2,
-                                    maximumFractionDigits: 2,
-                                  })}`
-                                : '—'}
-                            </td>
-
-                            <td>
-                              <span
-                                className={`status ${
-                                  status === 'SUCCESS' ? 'success' : 'failed'
-                                }`}
-                              >
-                                {status}
-                              </span>
-                            </td>
-
-                            <td>
-                              {date
-                                ? new Date(date).toLocaleString('en-IN')
-                                : '—'}
-                            </td>
+                          <tr key={monthNumber}>
+                            <td>{new Date(analytics.year, index, 1).toLocaleString('en-IN', { month: 'long' })}</td>
+                            <td>{formatRupees(month.deposits)}</td>
+                            <td>{formatRupees(month.withdrawals)}</td>
+                            <td>{formatRupees(month.transfers)}</td>
+                            <td>{Number(month.transactionCount || 0).toLocaleString('en-IN')}</td>
                           </tr>
                         )
                       })}
                     </tbody>
                   </table>
                 </div>
-              )}
-            </div>
-          </>
-        )}
+              </>
+            ) : (
+              <p>No analytics data is available for {analyticsYear}.</p>
+            )}
+          </section>
         </section>
       </main>
+
+      {pinStatusLoading && (
+        <div style={modalOverlayStyle}>
+          <div style={modalCardStyle}>
+            <h2>Checking transaction PIN</h2>
+            <p>Please wait while we check your PIN setup status.</p>
+          </div>
+        </div>
+      )}
+
+      {!pinStatusLoading && pinSetupOpen && (
+        <div style={modalOverlayStyle}>
+          <div style={modalCardStyle}>
+            <h2>Create your transaction PIN</h2>
+            <p>Set a personal four-digit PIN. You will need it to confirm every transaction.</p>
+            <form onSubmit={handlePinSetup} className="customer-form">
+              <div className="form-group">
+                <label htmlFor="setup-login-password">Confirm your login password</label>
+                <input
+                  id="setup-login-password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={setupPassword}
+                  onChange={(event) => setSetupPassword(event.target.value)}
+                  required
+                />
+              </div>
+              <div className="form-group">
+                <label htmlFor="new-transaction-pin">Create 4-digit PIN</label>
+                <input
+                  id="new-transaction-pin"
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  pattern="[0-9]{4}"
+                  autoComplete="new-password"
+                  value={newPin}
+                  onChange={(event) => setNewPin(event.target.value.replace(/\D/g, '').slice(0, 4))}
+                  required
+                />
+              </div>
+              <div className="form-group">
+                <label htmlFor="confirm-transaction-pin">Confirm 4-digit PIN</label>
+                <input
+                  id="confirm-transaction-pin"
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  pattern="[0-9]{4}"
+                  autoComplete="new-password"
+                  value={confirmNewPin}
+                  onChange={(event) => setConfirmNewPin(event.target.value.replace(/\D/g, '').slice(0, 4))}
+                  required
+                />
+              </div>
+              {pinSetupError && <p className="form-error" role="alert">{pinSetupError}</p>}
+              <button type="submit" className="login-submit" disabled={pinSetupSubmitting}>
+                {pinSetupSubmitting ? 'Saving PIN...' : 'Create Transaction PIN'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {pinModalOpen && (
+        <div style={modalOverlayStyle}>
+          <div style={modalCardStyle}>
+            <h2>Confirm {activeTransactionLabel}</h2>
+            <p>Enter your four-digit transaction PIN to authorize this transaction.</p>
+            <form onSubmit={handlePinConfirmed} className="customer-form">
+              <div className="form-group">
+                <label htmlFor="transaction-pin-entry">Transaction PIN</label>
+                <input
+                  id="transaction-pin-entry"
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  pattern="[0-9]{4}"
+                  autoComplete="off"
+                  value={transactionPin}
+                  onChange={(event) => {
+                    setTransactionPin(event.target.value.replace(/\D/g, '').slice(0, 4))
+                    setTransactionError('')
+                  }}
+                  required
+                  autoFocus
+                />
+              </div>
+              {transactionError && <p className="form-error" role="alert">{transactionError}</p>}
+              <div style={{ display: 'flex', gap: '12px' }}>
+                <button type="submit" className="login-submit" disabled={submitting}>
+                  {submitting ? 'Verifying...' : 'Confirm Transaction'}
+                </button>
+                <button
+                  type="button"
+                  className="view-button"
+                  disabled={submitting}
+                  onClick={() => {
+                    setPinModalOpen(false)
+                    setPendingTransaction(null)
+                    setTransactionPin('')
+                    setTransactionError('')
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
 
+const modalOverlayStyle = {
+  position: 'fixed',
+  inset: 0,
+  zIndex: 1000,
+  background: 'rgba(10, 18, 35, 0.68)',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  padding: '20px',
+}
+
+const modalCardStyle = {
+  width: '100%',
+  maxWidth: '460px',
+  maxHeight: '90vh',
+  overflowY: 'auto',
+  background: '#ffffff',
+  color: '#172033',
+  borderRadius: '16px',
+  padding: '28px',
+  boxShadow: '0 20px 60px rgba(0,0,0,0.25)',
+}
+
 function getAccountId(account) {
   return account.accountId ?? account.account_id
+}
+
+function formatRupees(value) {
+  const amount = Number(value || 0)
+  return `₹${amount.toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`
 }
 
 async function readError(response, fallback) {

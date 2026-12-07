@@ -29,10 +29,17 @@ public class FailedTransactionRepository {
                         rs.wasNull() ? null : transactionId
                 );
 
-                failed.setErrorMessage(
-                        rs.getString("error_message")
+                long accountId = rs.getLong("account_id");
+                failed.setAccountId(
+                        rs.wasNull() ? null : accountId
                 );
 
+                failed.setTransactionType(
+                        rs.getString("transaction_type")
+                );
+
+                failed.setAmount(rs.getBigDecimal("amount"));
+                failed.setErrorMessage(rs.getString("error_message"));
                 failed.setOutcome(rs.getString("outcome"));
 
                 Timestamp timestamp = rs.getTimestamp("attempted_at");
@@ -48,18 +55,25 @@ public class FailedTransactionRepository {
 
     public void saveFailedTransaction(
             Long transactionId,
+            Long accountId,
+            String transactionType,
+            java.math.BigDecimal amount,
             String errorMessage,
             String outcome) {
 
         String sql = """
                 INSERT INTO failed_transactions
-                (transaction_id, error_message, outcome)
-                VALUES (?, ?, ?)
+                (transaction_id, account_id, transaction_type,
+                 amount, error_message, outcome)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """;
 
         jdbcTemplate.update(
                 sql,
                 transactionId,
+                accountId,
+                transactionType,
+                amount,
                 errorMessage,
                 outcome
         );
@@ -67,7 +81,8 @@ public class FailedTransactionRepository {
 
     public List<FailedTransaction> findAll() {
         String sql = """
-                SELECT * FROM failed_transactions
+                SELECT *
+                FROM failed_transactions
                 ORDER BY attempted_at DESC
                 """;
 
@@ -78,11 +93,24 @@ public class FailedTransactionRepository {
             Long transactionId) {
 
         String sql = """
-                SELECT * FROM failed_transactions
+                SELECT *
+                FROM failed_transactions
                 WHERE transaction_id = ?
                 ORDER BY attempted_at DESC
                 """;
 
         return jdbcTemplate.query(sql, rowMapper, transactionId);
+    }
+
+    public List<FailedTransaction> findByAccountId(Long accountId) {
+
+        String sql = """
+                SELECT *
+                FROM failed_transactions
+                WHERE account_id = ?
+                ORDER BY attempted_at DESC
+                """;
+
+        return jdbcTemplate.query(sql, rowMapper, accountId);
     }
 }

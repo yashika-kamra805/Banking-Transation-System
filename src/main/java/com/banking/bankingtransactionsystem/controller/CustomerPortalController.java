@@ -4,13 +4,22 @@ package com.banking.bankingtransactionsystem.controller;
 import com.banking.bankingtransactionsystem.auth.CurrentUserService;
 import com.banking.bankingtransactionsystem.model.Account;
 import com.banking.bankingtransactionsystem.model.Transaction;
+import com.banking.bankingtransactionsystem.model.FailedTransaction;
 import com.banking.bankingtransactionsystem.repository.AccountRepository;
+import com.banking.bankingtransactionsystem.repository.CustomerAnalyticsRepository;
+import com.banking.bankingtransactionsystem.repository.FailedTransactionRepository;
 import com.banking.bankingtransactionsystem.service.AccountService;
 import com.banking.bankingtransactionsystem.service.TransactionService;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -22,19 +31,26 @@ public class CustomerPortalController {
     private final AccountService accountService;
     private final AccountRepository accountRepository;
     private final TransactionService transactionService;
+    private final FailedTransactionRepository failedTransactionRepository;
+    private final CustomerAnalyticsRepository customerAnalyticsRepository;
 
     public CustomerPortalController(
             CurrentUserService currentUserService,
             AccountService accountService,
             AccountRepository accountRepository,
-            TransactionService transactionService) {
+            TransactionService transactionService,
+            FailedTransactionRepository failedTransactionRepository,
+            CustomerAnalyticsRepository customerAnalyticsRepository) {
 
         this.currentUserService = currentUserService;
         this.accountService = accountService;
         this.accountRepository = accountRepository;
         this.transactionService = transactionService;
+        this.failedTransactionRepository = failedTransactionRepository;
+        this.customerAnalyticsRepository = customerAnalyticsRepository;
     }
 
+    // Get logged-in customer's accounts
     @GetMapping("/accounts")
     public ResponseEntity<List<Account>> getMyAccounts() {
 
@@ -45,6 +61,7 @@ public class CustomerPortalController {
         );
     }
 
+    // Get successful and failed transaction history
     @GetMapping("/accounts/{accountId}/transactions")
     public ResponseEntity<?> getMyAccountTransactions(
             @PathVariable Long accountId) {
@@ -58,13 +75,116 @@ public class CustomerPortalController {
 
         if (!accountOwned) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                    .body(Map.of("message",
-                            "Account not found for the logged-in customer."));
+                    .body(Map.of(
+                            "message",
+                            "Account not found for the logged-in customer."
+                    ));
         }
 
+        List<Map<String, Object>> history = new ArrayList<>();
+
+        // Successful transactions
         List<Transaction> transactions =
                 transactionService.getTransactionsByAccountId(accountId);
 
-        return ResponseEntity.ok(transactions);
+        for (Transaction transaction : transactions) {
+
+            Map<String, Object> item = new LinkedHashMap<>();
+
+            item.put("transactionId", transaction.getTransactionId());
+            item.put("failedId", null);
+            item.put("accountId", accountId);
+            item.put("transactionType", transaction.getTransactionType());
+            item.put("amount", transaction.getAmount());
+            item.put("status", transaction.getStatus());
+            item.put("description", transaction.getDescription());
+            item.put("failureReason", null);
+            item.put("createdAt", transaction.getCreatedAt());
+
+            history.add(item);
+        }
+
+        // Failed and rejected attempts
+        List<FailedTransaction> failedTransactions =
+                failedTransactionRepository.findByAccountId(accountId);
+
+        for (FailedTransaction failed : failedTransactions) {
+
+            Map<String, Object> item = new LinkedHashMap<>();
+
+            item.put("transactionId", failed.getTransactionId());
+            item.put("failedId", failed.getFailedId());
+            item.put("accountId", failed.getAccountId());
+            item.put("transactionType", failed.getTransactionType());
+            item.put("amount", failed.getAmount());
+            item.put("status", failed.getOutcome());
+            item.put("description", failed.getErrorMessage());
+            item.put("failureReason", failed.getErrorMessage());
+            item.put("createdAt", failed.getAttemptedAt());
+
+            history.add(item);
+        }
+
+        // Newest attempts first
+        history.sort(
+                Comparator.comparing(
+                        (Map<String, Object> item) ->
+                                (LocalDateTime) item.get("createdAt"),
+                        Comparator.nullsLast(Comparator.reverseOrder())
+                )
+        );
+
+        return ResponseEntity.ok(history);
+    }
+
+    // Get spending analytics for logged-in customer
+    @GetMapping("/analytics")
+    public ResponseEntity<?> getCustomerAnalytics(
+            @RequestParam(defaultValue = "2026") int year) {
+
+        Long customerId = currentUserService.getCurrentCustomerId();
+
+        if (year < 2000 || year > 2100) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("message", "Invalid year"));
+        }
+
+        List<Map<String, Object>> monthlyData =
+                customerAnalyticsRepository.getMonthlyAnalytics(
+                        customerId, year
+                );
+
+        BigDecimal totalDeposits = BigDecimal.ZERO;
+        BigDecimal totalWithdrawals = BigDecimal.ZERO;
+        BigDecimal totalTransfers = BigDecimal.ZERO;
+
+        for (Map<String, Object> month : monthlyData) {
+
+            totalDeposits = totalDeposits.add(
+                    new BigDecimal(month.get("deposits").toString())
+            );
+
+            totalWithdrawals = totalWithdrawals.add(
+                    new BigDecimal(month.get("withdrawals").toString())
+            );
+
+            totalTransfers = totalTransfers.add(
+                    new BigDecimal(month.get("transfers").toString())
+            );
+        }
+
+        BigDecimal netCashFlow =
+                totalDeposits.subtract(totalWithdrawals);
+
+        Map<String, Object> response = new LinkedHashMap<>();
+
+        response.put("year", year);
+        response.put("totalDeposits", totalDeposits);
+        response.put("totalWithdrawals", totalWithdrawals);
+        response.put("totalTransfers", totalTransfers);
+        response.put("netCashFlow", netCashFlow);
+        response.put("monthlySummary", monthlyData);
+
+        return ResponseEntity.ok(response);
     }
 }
