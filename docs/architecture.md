@@ -1,195 +1,199 @@
 # Finora – Banking Transaction Processing System: Architecture
 
-## 1. System Architecture
+## 1. Overview
+
+Finora is a full-stack banking transaction application. The React/Vite frontend communicates with a Java 21 / Spring Boot 3.5.6 REST API. The backend applies authentication, authorization, validation, transaction-processing rules, and JDBC persistence to MySQL.
+
+The application uses two logical data areas:
+
+- `banking_db`: customer, account, transaction, audit, failure, idempotency, and login data.
+- `banking_performance_db`: benchmark result summaries. The performance runner's simulated deposits are processed through the main transaction service and therefore affect the dedicated benchmark accounts in `banking_db`.
+
+## 2. End-to-End Architecture
 
 ```mermaid
 flowchart TD
-    A[React / Postman Client] --> B[Spring Boot Application]
-    B --> C[Security and JWT Filter]
-    C --> D[REST Controllers]
-
-    D --> E[Customer Controller]
-    D --> F[Account Controller]
-    D --> G[Transaction Controller]
-    D --> H[Health Controller]
-    D --> I[Performance Report Controller]
-
-    E --> J[Service Layer]
-    F --> J
-    G --> J
-    H --> K[Database Health Check]
-    I --> L[Performance Results Repository]
-
-    J --> M[Repository / JDBC Layer]
-    M --> N[(MySQL: banking_db)]
-
-    N --> O[Customers]
-    N --> P[Accounts]
-    N --> Q[Transactions]
-    N --> R[Transaction Audit]
-    N --> S[Failed Transactions]
-    N --> T[Idempotency Key Locks]
-
-    J --> U[Structured JSON Logging]
-    V[Performance Test Runner] --> J
-    V --> W[(MySQL: banking_performance_db)]
-    L --> W
+    U[Customer / Admin] --> FE[React + Vite Frontend]
+    FE -->|REST / JSON + JWT| SEC[Spring Security]
+    SEC --> JWT[JWT Authentication Filter]
+    JWT --> CTRL[REST Controllers]
+    CTRL --> AUTH[Auth Service]
+    CTRL --> CUST[Customer / Account Services]
+    CTRL --> TX[Transaction Service]
+    CTRL --> PORTAL[Customer Portal / Analytics]
+    CTRL --> PERFCTRL[Performance Report Controller]
+    AUTH --> AUTHDB[(banking_db: app_users)]
+    CUST --> JDBC[JdbcTemplate / Repository Layer]
+    TX --> JDBC
+    PORTAL --> JDBC
+    JDBC --> MAINDB[(banking_db)]
+    MAINDB --> C[customers]
+    MAINDB --> A[accounts]
+    MAINDB --> T[transactions]
+    MAINDB --> AUD[transaction_audit]
+    MAINDB --> FAIL[failed_transactions]
+    MAINDB --> LOCK[idempotency_key_locks]
+    PERFCTRL --> RUNNER[PerformanceTestRunner]
+    RUNNER --> TX
+    PERFCTRL --> PERFDB[(banking_performance_db)]
+    TX --> LOG[Structured JSON Logging]
 ```
 
-The main application stores customer, account, transaction, audit, failure, and idempotency data in `banking_db`. Performance result records are stored in `banking_performance_db`. The benchmark workload uses the transaction-processing datasource configured by the performance runner; in the measured run documented in this project, transaction deposits were applied to the main `banking_db`.
+## 3. Frontend Layer
 
-## 2. Main Components
+The frontend is implemented with React and Vite. It provides separate role-oriented experiences:
 
-1. **Client Layer:** The React/Vite frontend and Postman send HTTP requests to the backend.
-2. **Security Layer:** Spring Security and the JWT filter authenticate requests and apply role-based access rules.
-3. **Controller Layer:** REST controllers receive requests, validate input, and delegate work to the service layer.
-4. **Service Layer:** Contains the banking business logic for deposits, withdrawals, transfers, idempotency, and failure handling.
-5. **Repository / JDBC Layer:** Uses Spring JDBC and `JdbcTemplate` to execute database operations.
-6. **Main MySQL Database (`banking_db`):** Stores customer, account, transaction, audit, failure, and idempotency-lock records.
-7. **Performance Reporting:** The performance test runner executes the configured workload, while performance result records are persisted separately in `banking_performance_db` and exposed through the performance reporting API.
-8. **Structured Logging:** Logback with a Logstash encoder emits JSON logs containing transaction-processing details such as timestamp, operation, account, thread, result, duration, and error category.
+### Customer experience
 
-## 3. Transaction Processing
+- Customer login.
+- Account overview and balances.
+- Deposit, withdrawal, and transfer forms.
+- Transaction PIN setup and PIN entry for transaction operations.
+- Transaction history, including successful and recorded unsuccessful attempts.
+- Spending Analytics, including yearly totals and monthly deposits, withdrawals, transfers, transaction counts, and net cash flow.
 
-The system supports:
+### Admin experience
 
-- Deposits
-- Withdrawals
-- Transfers
-- Account-row locking
-- Idempotency handling
-- Transaction auditing
-- Failed transaction tracking
-- Structured transaction logging
+- Customer and account management.
+- Account balance overview.
+- Banking reports and failed-transaction summaries.
+- Performance report view using the performance reporting API.
 
-Successful balance updates, transaction records, and audit records are handled within the database transaction. Failed attempts are recorded through the failure-recording service using a separate transaction (`REQUIRES_NEW`), allowing the failure record to persist when the original transaction rolls back.
+The frontend calls backend REST endpoints. `apiFetch` attaches the current JWT/session information used by the application. Authorization is enforced by the backend; hiding a frontend control is not a substitute for backend authorization.
 
-## 4. Transaction Lifecycle
+## 4. Backend Layers
+
+| Layer | Responsibility | Representative classes |
+|---|---|---|
+| Security / authentication | Login, JWT creation and validation, current-user identity, role restrictions, PIN setup and verification | `SecurityConfig`, `JwtService`, `JwtAuthenticationFilter`, `AuthController`, `AuthService`, `CurrentUserService` |
+| Controllers | HTTP routes, request/response handling | `TransactionController`, `CustomerPortalController`, `AccountController`, `AdminController`, `PerformanceReportController` |
+| Services | Banking business rules and transaction boundaries | `TransactionService`, `AccountService`, `CustomerService`, `FailedTransactionService` |
+| Repository / JDBC | SQL execution and row mapping | `TransactionRepository`, `AccountRepository`, `FailedTransactionRepository`, `CustomerAnalyticsRepository`, `AppUserRepository` |
+| Exception handling | Consistent API errors and business exceptions | `GlobalExceptionHandler` and custom exception classes |
+| Logging | Structured application and transaction events | SLF4J / Logback with Logstash encoder |
+
+The application uses Spring JDBC / `JdbcTemplate` rather than an ORM for the repository SQL shown in this project.
+
+## 5. Authentication and Authorization Flow
+
+```mermaid
+sequenceDiagram
+    participant UI as React Frontend
+    participant AC as AuthController
+    participant AS as AuthService
+    participant DB as app_users (banking_db)
+    UI->>AC: POST /api/auth/login
+    AC->>AS: Authenticate credentials
+    AS->>DB: Find active user by username
+    DB-->>AS: User and BCrypt password hash
+    AS-->>AC: Authenticated user / role
+    AC-->>UI: JWT and user information
+    UI->>AC: Subsequent API request with Bearer JWT
+    AC->>AS: JWT filter validates token
+```
+
+- Password hashes are stored in `app_users.password_hash` using BCrypt.
+- JWT authentication identifies the logged-in user and role.
+- The application distinguishes `ADMIN` and `CUSTOMER` access.
+- Customer endpoints obtain the current customer identity from the authenticated principal rather than trusting a customer ID supplied by the browser.
+
+## 6. Transaction PIN Flow
+
+Customer transaction PIN setup is separate from login authentication:
+
+1. A logged-in customer requests PIN setup.
+2. The setup request verifies the customer's login password.
+3. The PIN and confirmation are checked; the PIN must contain four digits and both entries must match.
+4. The PIN is hashed with BCrypt and stored in `app_users.transaction_pin_hash`.
+5. The status endpoint reports whether a PIN has been configured.
+6. Transaction requests provide the PIN; the backend verifies it before processing the banking operation.
+
+The PIN is not stored as plain text. Never place real passwords, PINs, JWTs, or signing secrets in source control or application logs.
+
+## 7. Banking Transaction Lifecycle
 
 ```mermaid
 flowchart TD
-    A[Receive Transaction Request] --> B[Validate Request]
-    B --> C{Request Valid?}
-
-    C -->|No| D[Return Validation Error]
-    C -->|Yes| E[Acquire Idempotency Key Lock]
-
-    E --> F{Previously Processed Key?}
-    F -->|Yes, matching request| G[Return Existing Transaction]
-    F -->|Yes, different request details| H[Reject Key Reuse]
-    F -->|No| I[Begin Database Transaction]
-
-    I --> J[Lock Required Account Rows]
-    J --> K[Validate Account and Balance]
-    K --> L{Business Rules Satisfied?}
-
-    L -->|No| M[Record Failure in Separate Transaction]
-    M --> N[Roll Back Original Transaction]
-    L -->|Yes| O[Apply Balance Update]
-    O --> P[Save Transaction Record]
-    P --> Q[Save Audit Record]
-    Q --> R[Commit Database Transaction]
-    R --> S[Return Successful Response]
-
-    D --> T[Write Structured Log]
-    G --> T
-    H --> T
-    N --> T
-    S --> T
+    A[Receive authenticated request] --> B[Validate request and transaction PIN]
+    B --> C{Valid?}
+    C -->|No| D[Return validation / authorization error]
+    C -->|Yes| E[Check idempotency key]
+    E --> F{Previously processed?}
+    F -->|Same request| G[Return existing transaction]
+    F -->|Different request| H[Reject duplicate-key reuse]
+    F -->|New request| I[Begin database transaction]
+    I --> J[Lock required account row(s)]
+    J --> K[Validate account state and available balance]
+    K --> L{Business rules pass?}
+    L -->|No| M[Record failed / rejected attempt]
+    M --> N[Roll back banking transaction]
+    L -->|Yes| O[Update account balance(s)]
+    O --> P[Insert transaction and audit records]
+    P --> Q[Commit]
+    Q --> R[Return successful response]
 ```
 
-### Lifecycle Explanation
+The supported transaction operations are deposits, withdrawals, and transfers. Successful balance updates and their transaction/audit records are performed in the database transaction. The failure-recording service uses a separate transaction boundary (`REQUIRES_NEW`) so a failure record can be retained when the original banking operation rolls back.
 
-1. **Receive:** The controller receives a transaction request.
-2. **Validate:** Request fields, amount, and account identifiers are validated.
-3. **Idempotency:** The service uses the idempotency key to prevent a repeated request from applying the same operation twice. Reuse of a key with different transaction details is rejected.
-4. **Lock:** The required account rows are locked before balance changes are made.
-5. **Business Validation:** The service checks account validity and, for withdrawals and transfers, sufficient available balance.
-6. **Apply:** If the business rules pass, the account balance is updated.
-7. **Persist:** The transaction record and its audit record are saved.
-8. **Commit:** The database transaction commits the successful balance and record changes together.
-9. **Failure Handling:** A business-rule failure is recorded in `failed_transactions` through a separate transaction, while the original transaction is rolled back.
-10. **Logging:** The application writes structured JSON logs for transaction outcomes and processing details.
+## 8. Concurrency and Idempotency
 
-## 5. Concurrency Control Strategy
+### Pessimistic account locking
 
-The system uses **pessimistic locking** with MySQL's `SELECT ... FOR UPDATE`.
+The transaction service uses `SELECT ... FOR UPDATE` to lock account rows while a balance-changing operation is processed. This serializes conflicting updates to the same account and helps prevent overspending.
 
-When a transaction needs to modify an account balance, the corresponding account row is locked until the database transaction completes. This prevents two concurrent operations from reading the same available balance and both spending it.
+For transfers, account rows are locked in ascending account ID order. A consistent order reduces deadlock risk when concurrent transfers involve the same accounts in opposite directions.
 
-### Transfer Locking
+### Idempotency
 
-For transfers involving two accounts, account rows are locked in ascending account ID order. Using a consistent lock order helps reduce the risk of deadlocks when concurrent transfers involve the same pair of accounts in opposite directions.
+A request idempotency key is checked before applying a new operation. The system uses `idempotency_key_locks` for coordination and a unique constraint on `transactions.idempotency_key` as a database safeguard. A repeated matching request should not apply a second balance update; reuse of a key with different request details is rejected.
 
-### Benefits
+## 9. Customer Spending Analytics
 
-- Prevents conflicting concurrent updates to the same account balance.
-- Helps maintain accurate balances and prevents an account balance from becoming negative.
-- Keeps balance changes consistent with the corresponding transaction records.
+`CustomerPortalController` exposes the yearly analytics endpoint:
 
-### Trade-off
+```http
+GET /api/customer/analytics?year=2026
+```
 
-Pessimistic locking can reduce throughput when many transactions compete for the same account rows because some transactions must wait for locks to be released.
+`CustomerAnalyticsRepository` groups successful transactions by month for the authenticated customer's accounts. It returns monthly deposits, withdrawals, transfers, and transaction count. The controller also provides yearly totals and calculates:
 
-## 6. Idempotency Handling
+`netCashFlow = totalDeposits - totalWithdrawals`
 
-Transaction requests include a unique idempotency key. The system uses an idempotency-key lock and checks for an existing transaction associated with that key before applying a new operation.
+Transfers are reported separately and are not included in this net-cash-flow formula. In the current repository query, deposits are associated with the destination account; withdrawals and transfers are associated with the source account.
 
-- If the same key and matching request are received again, the existing transaction is returned.
-- If the same key is reused with different transaction details, the request is rejected.
-- A repeated request does not apply a second balance update.
+## 10. Database Design
 
-The database uniqueness constraint on the idempotency key provides an additional integrity safeguard.
+`database/schema.sql` creates the main banking tables and the separate performance results database/table. The main schema includes:
 
-## 7. Transaction Failure Handling
+- `customers`
+- `accounts`
+- `transactions`
+- `transaction_audit`
+- `failed_transactions`
+- `idempotency_key_locks`
+- `app_users`
 
-The system handles transaction failures using custom exceptions and a global exception handler.
+`app_users.customer_id` is nullable for administrative users and unique for customer-linked login accounts. `app_users.transaction_pin_hash` stores the optional BCrypt hash for a customer's transaction PIN.
 
-Examples include:
+The performance profile defines a main datasource and a separate `performanceJdbcTemplate`. The runner sends actual one-rupee deposit operations through `TransactionService` against the dedicated benchmark accounts in `banking_db`; result summaries are inserted into `banking_performance_db.performance_benchmark_results`.
 
-- Insufficient account balance.
-- Account not found.
-- Duplicate or reused idempotency key.
-- Invalid transaction request.
+## 11. Structured Logging and Error Handling
 
-Failed transaction attempts are stored in the `failed_transactions` table by the failure-recording service using `Propagation.REQUIRES_NEW`. This separate transaction allows a failure record to survive rollback of the original transaction.
+The project uses structured JSON logging. Transaction events can include timestamp, transaction ID when available, account ID, thread, operation, result, duration, and error category. A failed request that occurs before a transaction row is created may not have a transaction ID.
 
-The `transaction_id` can be `NULL` when the failure occurs before a transaction row is created. The failure record stores the error message, outcome (such as `FAILED` or `REJECTED`), and attempt timestamp.
+Custom exceptions cover conditions such as insufficient balance, missing accounts, invalid requests, and duplicate transaction requests. `GlobalExceptionHandler` maps application exceptions to HTTP responses. Credentials and secrets must not be logged.
 
-Successful transactions are recorded in the `transactions` and `transaction_audit` tables.
+## 12. Performance Benchmark Summary
 
-## 8. Structured Logging
+The performance runner is enabled under the `performance` Spring profile. It executes 50,000 one-rupee deposits for each worker configuration: 1, 5, 10, and 20 workers. It uses four dedicated benchmark account numbers defined in `database/seed-data.sql` and saves summary rows in `banking_performance_db`.
 
-The application uses Logback with `LogstashEncoder` to write structured JSON logs.
+Previously recorded results (not a new run):
 
-The logs include fields such as:
-
-- Timestamp
-- Transaction ID, when a transaction record exists
-- Account ID
-- Thread name
-- Operation
-- Result (`SUCCESS`, `FAILED`, or `REJECTED`)
-- Processing duration
-- Error category for unsuccessful operations
-
-For a rejected operation that fails before a transaction record is created, a transaction ID may not be available. The error category and account/operation context are still logged. Sensitive information such as passwords, JWT signing secrets, and authentication tokens must not be logged.
-
-## 9. Performance Testing
-
-The performance test runner measures transaction processing with 1, 5, 10, and 20 worker threads. Each recorded configuration processed 50,000 transactions. Performance result records are stored in `banking_performance_db` and are available through the performance reporting API.
-
-The results below are the previously recorded benchmark results; this architecture document does not trigger or require another benchmark run.
-
-### Benchmark Results
-
-| Worker Threads | Total Transactions | Successful Transactions | Failed Transactions | Execution Time (seconds) | TPS |
+| Workers | Transactions | Success | Failed | Duration (s) | TPS |
 |---:|---:|---:|---:|---:|---:|
-| 1 | 50,000 | 50,000 | 0 | 352.94 | 141.67 |
-| 5 | 50,000 | 50,000 | 0 | 106.62 | 468.94 |
-| 10 | 50,000 | 50,000 | 0 | 107.04 | 467.11 |
-| 20 | 50,000 | 50,000 | 0 | 112.16 | 445.80 |
+| 1 | 50,000 | 50,000 | 0 | 352.9441 | 141.67 |
+| 5 | 50,000 | 50,000 | 0 | 106.6242 | 468.94 |
+| 10 | 50,000 | 50,000 | 0 | 107.0408 | 467.11 |
+| 20 | 50,000 | 50,000 | 0 | 112.1569 | 445.80 |
 
-Five workers achieved the highest throughput in the measured benchmark. Increasing the worker count beyond five did not improve throughput in this test, indicating that additional concurrency did not provide a benefit under the measured workload.
-
-Refer to `performance-report.md` for the detailed benchmark results and analysis.
+Five workers had the highest measured throughput in this recorded environment. The benchmark changes the balances in the dedicated benchmark accounts in the main database. Do not run it against production or important account data. See [`performance-report.md`](performance-report.md) for the full report and caveats.

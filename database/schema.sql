@@ -1,7 +1,16 @@
-CREATE DATABASE IF NOT EXISTS banking_db;
+-- Finora Banking Transaction Processing System
+-- MySQL 8+ fresh-install schema.
+-- This script creates both the main banking database and the separate
+-- performance-results database. Benchmark deposits still affect the
+-- dedicated accounts in banking_db; only their summary rows go to the
+-- banking_performance_db database.
+
+CREATE DATABASE IF NOT EXISTS banking_db
+  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
 USE banking_db;
 
+-- 1. Customer profiles
 CREATE TABLE IF NOT EXISTS customers (
     customer_id BIGINT NOT NULL AUTO_INCREMENT,
     full_name VARCHAR(100) NOT NULL,
@@ -10,11 +19,10 @@ CREATE TABLE IF NOT EXISTS customers (
     address VARCHAR(255) DEFAULT NULL,
     created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (customer_id),
-    UNIQUE KEY email (email)
-) ENGINE=InnoDB
-  DEFAULT CHARSET=utf8mb4
-  COLLATE=utf8mb4_0900_ai_ci;
+    UNIQUE KEY uk_customers_email (email)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- 2. Customer bank accounts
 CREATE TABLE IF NOT EXISTS accounts (
     account_id BIGINT NOT NULL AUTO_INCREMENT,
     customer_id BIGINT NOT NULL,
@@ -24,16 +32,15 @@ CREATE TABLE IF NOT EXISTS accounts (
     status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
     created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (account_id),
-    UNIQUE KEY account_number (account_number),
-    KEY fk_account_customer (customer_id),
-    CONSTRAINT fk_account_customer
-        FOREIGN KEY (customer_id)
-        REFERENCES customers (customer_id),
-    CONSTRAINT chk_account_balance CHECK (balance >= 0)
-) ENGINE=InnoDB
-  DEFAULT CHARSET=utf8mb4
-  COLLATE=utf8mb4_0900_ai_ci;
+    UNIQUE KEY uk_accounts_account_number (account_number),
+    KEY idx_accounts_customer_id (customer_id),
+    CONSTRAINT fk_accounts_customer
+        FOREIGN KEY (customer_id) REFERENCES customers (customer_id),
+    CONSTRAINT chk_accounts_balance CHECK (balance >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- 3. Banking transactions. Source/destination are nullable to support
+-- deposits (destination), withdrawals (source), and transfers (both).
 CREATE TABLE IF NOT EXISTS transactions (
     transaction_id BIGINT NOT NULL AUTO_INCREMENT,
     from_account_id BIGINT DEFAULT NULL,
@@ -44,61 +51,100 @@ CREATE TABLE IF NOT EXISTS transactions (
     description VARCHAR(255) DEFAULT NULL,
     created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
     idempotency_key VARCHAR(100) DEFAULT NULL,
-
     PRIMARY KEY (transaction_id),
     UNIQUE KEY uk_transactions_idempotency_key (idempotency_key),
-    KEY fk_transaction_from (from_account_id),
-    KEY fk_transaction_to (to_account_id),
+    KEY idx_transactions_from_account (from_account_id),
+    KEY idx_transactions_to_account (to_account_id),
+    KEY idx_transactions_created_at (created_at),
+    CONSTRAINT fk_transactions_from_account
+        FOREIGN KEY (from_account_id) REFERENCES accounts (account_id),
+    CONSTRAINT fk_transactions_to_account
+        FOREIGN KEY (to_account_id) REFERENCES accounts (account_id),
+    CONSTRAINT chk_transactions_amount CHECK (amount > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-    CONSTRAINT fk_transaction_from
-        FOREIGN KEY (from_account_id)
-        REFERENCES accounts (account_id),
-
-    CONSTRAINT fk_transaction_to
-        FOREIGN KEY (to_account_id)
-        REFERENCES accounts (account_id),
-
-    CONSTRAINT chk_transaction_amount CHECK (amount > 0)
-) ENGINE=InnoDB
-  DEFAULT CHARSET=utf8mb4
-  COLLATE=utf8mb4_0900_ai_ci;
-
+-- 4. Audit rows for successfully created transaction records
 CREATE TABLE IF NOT EXISTS transaction_audit (
     audit_id BIGINT NOT NULL AUTO_INCREMENT,
     transaction_id BIGINT NOT NULL,
     action VARCHAR(50) NOT NULL,
     details TEXT,
     created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
-
     PRIMARY KEY (audit_id),
-    KEY fk_audit_transaction (transaction_id),
+    KEY idx_transaction_audit_transaction_id (transaction_id),
+    CONSTRAINT fk_transaction_audit_transaction
+        FOREIGN KEY (transaction_id) REFERENCES transactions (transaction_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-    CONSTRAINT fk_audit_transaction
-        FOREIGN KEY (transaction_id)
-        REFERENCES transactions (transaction_id)
-) ENGINE=InnoDB
-  DEFAULT CHARSET=utf8mb4
-  COLLATE=utf8mb4_0900_ai_ci;
-
+-- 5. Failed/rejected attempts. transaction_id can be NULL when failure
+-- occurs before a transactions row is inserted. account_id is contextual
+-- and intentionally has no FK so an attempt can still be logged independently.
 CREATE TABLE IF NOT EXISTS failed_transactions (
     failed_id BIGINT NOT NULL AUTO_INCREMENT,
     transaction_id BIGINT DEFAULT NULL,
+    account_id BIGINT DEFAULT NULL,
+    transaction_type VARCHAR(20) DEFAULT NULL,
+    amount DECIMAL(15,2) DEFAULT NULL,
     error_message TEXT NOT NULL,
     outcome VARCHAR(20) NOT NULL,
     attempted_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
-
     PRIMARY KEY (failed_id),
-    CONSTRAINT chk_failed_transaction_outcome
+    KEY idx_failed_transactions_account_id (account_id),
+    KEY idx_failed_transactions_attempted_at (attempted_at),
+    CONSTRAINT chk_failed_transactions_outcome
         CHECK (outcome IN ('FAILED', 'REJECTED'))
-) ENGINE=InnoDB
-  DEFAULT CHARSET=utf8mb4
-  COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- 6. Idempotency coordination keys
 CREATE TABLE IF NOT EXISTS idempotency_key_locks (
     idempotency_key VARCHAR(100) NOT NULL,
     created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
-
     PRIMARY KEY (idempotency_key)
-) ENGINE=InnoDB
-  DEFAULT CHARSET=utf8mb4
-  COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 7. Login users. CUSTOMER users can be linked to one customer; ADMIN users
+-- normally have customer_id NULL. Passwords and transaction PINs must be
+-- BCrypt hashes generated by the application, never plain text.
+CREATE TABLE IF NOT EXISTS app_users (
+    user_id BIGINT NOT NULL AUTO_INCREMENT,
+    username VARCHAR(100) NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    transaction_pin_hash VARCHAR(255) DEFAULT NULL,
+    role VARCHAR(20) NOT NULL,
+    customer_id BIGINT DEFAULT NULL,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id),
+    UNIQUE KEY uk_app_users_username (username),
+    UNIQUE KEY uk_app_users_customer (customer_id),
+    CONSTRAINT fk_app_users_customer
+        FOREIGN KEY (customer_id) REFERENCES customers (customer_id),
+    CONSTRAINT chk_app_users_role CHECK (role IN ('ADMIN', 'CUSTOMER'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- Separate database for benchmark result summaries.
+CREATE DATABASE IF NOT EXISTS banking_performance_db
+  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+USE banking_performance_db;
+
+CREATE TABLE IF NOT EXISTS performance_benchmark_results (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    benchmark_name VARCHAR(150) NOT NULL,
+    worker_count INT NOT NULL,
+    total_transactions INT NOT NULL,
+    success_count INT NOT NULL,
+    failed_count INT NOT NULL,
+    duration_seconds DOUBLE NOT NULL,
+    throughput_tps DOUBLE NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_performance_results_created_at (created_at),
+    KEY idx_performance_results_worker_count (worker_count),
+    CONSTRAINT chk_performance_worker_count CHECK (worker_count > 0),
+    CONSTRAINT chk_performance_total_transactions CHECK (total_transactions >= 0),
+    CONSTRAINT chk_performance_counts CHECK (success_count >= 0 AND failed_count >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- Return the SQL session to the main database for subsequent manual queries.
+USE banking_db;

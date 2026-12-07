@@ -1,30 +1,29 @@
-# Finora – Banking Transaction Processing System
-# Performance Benchmark Report
+# Finora – Banking Transaction Processing System: Performance Benchmark Report
 
 ## 1. Objective
 
-Evaluate the transaction-processing performance of the banking application under different concurrency levels.
+Evaluate transaction-processing throughput under different worker-thread concurrency levels using the project's `PerformanceTestRunner`.
 
 ## 2. Test Configuration
 
 | Parameter | Configuration |
 |---|---|
-| Programming language | Java 21 |
+| Language | Java 21 |
 | Framework | Spring Boot 3.5.6 |
 | Database | MySQL 8 |
 | Connection pool | HikariCP |
-| Maximum pool size | 25 |
-| Minimum idle connections | 5 |
-| Transactions per configuration | 50,000 |
+| Configured pool size in report | Maximum 25; minimum idle 5 (recorded test configuration) |
+| Transactions per worker configuration | 50,000 |
 | Worker configurations | 1, 5, 10, 20 |
 | Transaction type | Deposit |
-| Transaction amount | ₹1.00 |
-| Performance results database | `banking_performance_db` |
-| Main application database | `banking_db` |
+| Amount per transaction | ₹1.00 |
+| Benchmark accounts | Four dedicated active accounts from `database/seed-data.sql` |
+| Main transaction database | `banking_db` |
+| Results database | `banking_performance_db` |
 
-**Database clarification:** `banking_performance_db` stores the benchmark result records. The benchmark transaction deposits in the recorded run were applied to the main application database, `banking_db`. The benchmark results database and the database receiving the simulated deposits serve different purposes.
+The runner is a Spring-managed service enabled with the `performance` profile. It resolves the four dedicated benchmark account IDs from their account numbers before submitting any benchmark work. It then executes the four worker configurations sequentially. Each task calls the application's `TransactionService.deposit(...)` method with a generated idempotency key.
 
-## 3. Benchmark Results
+## 3. Previously Recorded Benchmark Results
 
 | Workers | Total Transactions | Successful | Failed | Execution Time (seconds) | TPS |
 |---:|---:|---:|---:|---:|---:|
@@ -33,114 +32,79 @@ Evaluate the transaction-processing performance of the banking application under
 | 10 | 50,000 | 50,000 | 0 | 107.0408 | 467.11 |
 | 20 | 50,000 | 50,000 | 0 | 112.1569 | 445.80 |
 
-TPS means transactions per second and is calculated as:
+TPS is calculated as:
 
 \[
 \text{TPS} = \frac{\text{Successful transactions}}{\text{Execution time in seconds}}
 \]
 
+These are the previously recorded results included in the project documentation. No new benchmark was executed while preparing this report.
+
 ## 4. Overall Results
 
-- Total transactions processed: 200,000
-- Successful transactions: 200,000
-- Failed transactions reported by the benchmark: 0
-- Overall success rate: 100%
-- Best throughput: approximately 468.94 transactions per second
-- Best worker configuration: 5 workers
+- Total transaction attempts represented across the four configurations: 200,000.
+- Successful transactions reported: 200,000.
+- Failed transactions reported: 0.
+- Reported success rate: 100%.
+- Highest recorded throughput: approximately 468.94 TPS.
+- Best recorded worker configuration: 5 workers.
 
-## 5. Performance Analysis
+## 5. Analysis
 
-The single-worker configuration achieved approximately 141.67 TPS.
+The single-worker configuration recorded approximately 141.67 TPS. Increasing concurrency to five workers improved measured throughput to approximately 468.94 TPS. The ten-worker configuration was similar at approximately 467.11 TPS. The twenty-worker configuration recorded approximately 445.80 TPS.
 
-Increasing concurrency to five workers improved throughput to approximately 468.94 TPS.
+For this recorded workload and environment, five workers provided the highest measured throughput. Adding more worker threads did not improve throughput. This observation does not identify a definitive bottleneck. More detailed profiling of SQL execution time, row-lock wait time, connection-pool utilization, CPU use, and thread scheduling would be needed to isolate the limiting factor.
 
-The ten-worker configuration achieved similar throughput at approximately 467.11 TPS.
+## 6. Database Impact and Verification
 
-The twenty-worker configuration achieved approximately 445.80 TPS, showing that additional worker threads did not improve throughput in this test.
+**Important:** The two databases have different purposes:
 
-Five workers provided the best measured performance in this test environment. The results suggest that the workload reached a throughput limit beyond five workers; identifying the precise bottleneck would require additional measurements of database query execution, lock waits, connection-pool utilization, and thread scheduling.
+- `banking_performance_db` stores rows in `performance_benchmark_results` (the summary metrics).
+- `banking_db` receives the actual deposit operations through the normal `TransactionService` and stores the resulting account balances and transaction records.
 
-## 6. Database Verification
+The four dedicated benchmark accounts were checked after the recorded tests. The report's prior verification notes state that each account started at ₹100,000 and reached ₹150,100, including preliminary trials. Those balances include preliminary activity and must not be interpreted as the effect of only one 50,000-transaction configuration.
 
-The four dedicated benchmark accounts were checked after testing.
+The benchmark runner uses the account numbers in `database/seed-data.sql`:
 
-Each account started with ₹100,000 and received ₹50,100 in deposits, including the preliminary trials.
+- `9100000000000001`
+- `9100000000000002`
+- `9100000000000003`
+- `9100000000000004`
 
-- Final balance per benchmark account: ₹150,100.
-- The transaction records and account balances were checked using MySQL queries.
+## 7. Safety and Repeatability Notes
 
-These balance figures include the preliminary trials and should not be interpreted as only the 50,000 transactions from one worker configuration.
+- Run benchmarks only against a disposable/local test database with the dedicated benchmark accounts.
+- The runner performs real deposit operations and changes account balances in `banking_db`.
+- Do not run it against production or important customer balances.
+- The performance profile uses port `8082` in `application-performance.properties`.
+- `GET /api/performance/results` reads previously saved result rows.
+- `GET /api/performance/status` reads the in-memory status of the currently running application process.
+- `POST /api/performance/run` starts the benchmark asynchronously. Do not call this endpoint merely to view existing results.
+- The report documents historical results and does not require a new benchmark execution.
 
-## 7. Conclusion
+## 8. SQL EXPLAIN Analysis
 
-The recorded performance benchmark processed 200,000 transactions across four worker configurations, with zero failures reported by the benchmark.
+The following observations are retained from the earlier project report. Full plan output and query text should be captured alongside the SQL in `database/performance-queries.sql` if formal evidence is required.
 
-The best measured throughput was approximately 468.94 transactions per second using five worker threads.
+### 8.1 Top 10 Accounts by Transaction Volume
 
-Further investigation of database query execution, locking, connection-pool utilization, and thread scheduling may help identify performance limitations.
+Indexes noted in the reviewed plan:
 
-## 8. Important Notes
+- `customers.PRIMARY` on `customer_id`.
+- `accounts.fk_account_customer` on `customer_id`.
+- `transactions.fk_transaction_from` on `from_account_id`.
+- `transactions.fk_transaction_to` on `to_account_id`.
 
-- These results represent the tested local development environment. They should not be treated as production capacity measurements.
-- The benchmark used deposit operations and four dedicated accounts.
-- Results may differ for transfers, withdrawals, different hardware, or production workloads.
-- The report documents previously recorded results; it does not require another benchmark run.
+The customer lookup used `const` access through the primary key, and the account lookup used `ref` access through the customer index. The transactions lookup used `ALL` access (a table scan) and MySQL reported range checking for each record. The source/destination `OR` join condition can make index selection more complex. The earlier report did not add another index because the reviewed dataset was small.
 
-## 9. SQL EXPLAIN Analysis
+### 8.2 Daily Transaction Amount by Type
 
-The following observations summarize the execution plans reviewed for three reporting queries. The report records the plans and observations; the exact SQL statements and full `EXPLAIN` output should be retained in `database/performance-queries.sql` or accompanying evidence if they are required for submission.
+The reviewed plan used `ALL` access on the transaction table, estimated 19 rows, and used a temporary table and filesort for grouping and ordering. No additional index was introduced based on the small reviewed dataset.
 
-### 9.1 Report 1: Top 10 Accounts by Transaction Volume
+### 8.3 Complete Transaction History for a Customer
 
-**Indexes available:**
+The reviewed plan used range access through the `from_account_id` and `to_account_id` indexes. The source branch estimated 9 rows and the destination branch 14 rows; the derived result estimated 23 rows. A temporary table and filesort were used for the aggregation and ordering.
 
-- `PRIMARY` on `customers.customer_id`
-- `fk_account_customer` on `accounts.customer_id`
-- `fk_transaction_from` on `transactions.from_account_id`
-- `fk_transaction_to` on `transactions.to_account_id`
+## 9. Conclusion
 
-**Execution plan observations:**
-
-- MySQL uses `const` access for the customer table through its primary key.
-- MySQL uses `ref` access for the accounts table through `fk_account_customer`.
-- The accounts lookup estimates 4 rows.
-- The transactions table uses `ALL` access, indicating a full table scan.
-- No single index is selected for the transactions table.
-- MySQL reports `Range checked for each record (index map: 0xC)`.
-
-**Conclusion:**
-
-The customer and account lookups use their existing indexes. The transaction join uses an `OR` condition to match source and destination accounts, making index selection more complicated. The current dataset is small, so no additional index was introduced based on this execution plan. The query can be evaluated further with a larger dataset.
-
-### 9.2 Report 3: Daily Transaction Amount by Transaction Type
-
-**Execution plan observations:**
-
-- MySQL uses `ALL` access, indicating a full table scan.
-- No index is selected.
-- Estimated rows: 19.
-- Filtered: 100%.
-- MySQL uses a temporary table and filesort for grouping and ordering.
-
-**Conclusion:**
-
-The query scans the transaction table to calculate daily transaction totals grouped by transaction type. The temporary table and filesort support the aggregation and ordering operations. Since the current dataset is small, no additional index was introduced based on this execution plan.
-
-### 9.3 Report 5: Complete Transaction History for a Customer
-
-**Indexes used:**
-
-- `fk_transaction_from` on `from_account_id`
-- `fk_transaction_to` on `to_account_id`
-
-**Execution plan observations:**
-
-- MySQL uses range access for both transaction-table branches.
-- The source-account branch estimates 9 rows.
-- The destination-account branch estimates 14 rows.
-- The derived result estimates 23 rows.
-- MySQL uses a temporary table and filesort for aggregation and ordering.
-
-**Conclusion:**
-
-The existing indexes support the source-account and destination-account lookups. The temporary table and filesort are associated with the aggregation and ranking operations. No additional index was introduced based on this execution plan.
+The recorded benchmark processed 50,000 deposits in each of four worker configurations, with no failures reported in those result rows. Five workers achieved the best recorded throughput at approximately 468.94 TPS. These values describe the tested local environment and deposit workload only; they are not a production capacity guarantee.

@@ -1,8 +1,8 @@
-# Finora – Full-Stack Banking Transaction Management System
+# Finora – Full-Stack Banking Transaction Processing System
 
-Finora is a full-stack banking transaction management application. It combines a React-based user interface with a Java Spring Boot REST API and a MySQL database. The application supports customer and account management, authenticated customer banking operations, transaction history, administrative monitoring, audit records, and performance benchmarking.
+Finora is a full-stack banking transaction processing application built with **React, Java, Spring Boot, and MySQL**. It provides separate customer and administrator experiences for managing banking accounts, processing transactions, reviewing transaction activity, and monitoring application performance.
 
-The backend also includes transaction safeguards such as database row locking, idempotency-key handling, validation, and transaction auditing.
+The backend focuses on transaction correctness and reliability through database transactions, pessimistic account locking, idempotency handling, validation, audit records, and failure tracking. The customer portal also includes transaction-PIN verification and yearly spending analytics.
 
 ---
 
@@ -12,15 +12,19 @@ The backend also includes transaction safeguards such as database row locking, i
 - [Technology Stack](#technology-stack)
 - [Application Architecture](#application-architecture)
 - [Project Structure](#project-structure)
-- [Database](#database)
+- [Database Design](#database-design)
 - [Prerequisites](#prerequisites)
-- [Configuration](#configuration)
+- [Database Setup](#database-setup)
+- [Environment Configuration](#environment-configuration)
 - [Run the Backend](#run-the-backend)
 - [Run the Frontend](#run-the-frontend)
-- [Authentication and Roles](#authentication-and-roles)
+- [Authentication and Authorization](#authentication-and-authorization)
+- [Customer Transaction PIN](#customer-transaction-pin)
+- [Customer Spending Analytics](#customer-spending-analytics)
 - [REST API Reference](#rest-api-reference)
 - [Transaction Processing and Reliability](#transaction-processing-and-reliability)
-- [Testing](#testing)
+- [Admin Dashboard and Reports](#admin-dashboard-and-reports)
+- [Automated Testing](#automated-testing)
 - [Performance Benchmark](#performance-benchmark)
 - [Logging](#logging)
 - [Documentation and SQL Reports](#documentation-and-sql-reports)
@@ -32,42 +36,58 @@ The backend also includes transaction safeguards such as database row locking, i
 
 ## Features
 
-### Customer features
+### Customer Portal
 
 - Secure login using username and password.
-- View accounts associated with the authenticated customer.
-- View transaction history for an account.
-- Perform deposits and withdrawals.
+- JWT-based authenticated customer session.
+- View only the accounts associated with the authenticated customer.
+- View account transaction history.
+- Deposit money into an account.
+- Withdraw money from an account.
 - Transfer money between accounts.
-- Receive transaction success or validation/error responses.
+- Set up a personal four-digit transaction PIN after confirming the login password.
+- Verify the transaction PIN before deposit, withdrawal, and transfer operations.
+- View successful, failed, and rejected transaction attempts in the customer history.
+- View failure reasons and transaction details where available.
+- Spending Analytics dashboard with yearly selection.
+- Yearly totals for deposits, withdrawals, and transfers.
+- Net cash-flow calculation and monthly transaction summaries.
 
-### Administrator features
+### Administrator Dashboard
 
-- Admin dashboard with system overview information.
+- Admin login and role-based access.
+- Dashboard overview and banking data summaries.
 - Register and view customers.
 - Create and view bank accounts.
-- View transaction records.
-- Review failed transactions and transaction audit records.
-- View banking reports, including account transaction volume and daily transaction totals.
-- View database connectivity status.
-- View performance reports when the application is run with the performance profile.
-- Create customer login accounts and review registered application users.
+- View account balances, with the dashboard overview limited to the top 10 accounts.
+- Review transaction and audit information.
+- Review failed and rejected transaction records.
+- View banking reports, including transaction activity and daily totals.
+- View failed transaction summaries grouped by reason.
+- Manage application users and create customer login accounts.
+- View saved performance benchmark results when the performance profile is enabled.
 
-### Backend and transaction features
+### Transaction Processing and Reliability
 
-- RESTful APIs built with Spring Boot.
-- MySQL persistence using JDBC and `JdbcTemplate`.
-- JWT-based authentication and role-based authorization.
-- Deposit, withdrawal, and account-to-account transfer processing.
-- Transaction history and filtered transaction search.
-- Idempotency-key handling to prevent a repeated request from applying the same transaction more than once.
-- Pessimistic account locking using MySQL row locks (`SELECT ... FOR UPDATE`).
-- Consistent account-lock ordering during transfers to reduce avoidable deadlock risk.
-- Transaction audit records and failed/rejected transaction tracking.
-- Request validation and centralized exception handling.
+- Deposit, withdrawal, and account-to-account transfer operations.
+- Spring-managed database transaction boundaries.
+- Pessimistic account row locking using `SELECT ... FOR UPDATE`.
+- Deterministic account-lock ordering during transfers.
+- Idempotency-key handling to prevent duplicate processing of the same logical request.
+- Positive amount and account validation.
+- Insufficient-balance checks and non-negative balance protection.
+- Transaction audit records.
+- Separate failed/rejected transaction tracking.
+- Centralized exception handling.
 - Structured JSON application logging.
-- Automated tests for transaction behavior and concurrency-related scenarios.
-- An optional performance profile for running and viewing transaction benchmarks.
+
+### Performance and Quality
+
+- Optional performance Spring profile.
+- Benchmark configurations for 1, 5, 10, and 20 worker threads.
+- 50,000 simulated deposit transactions per worker configuration in the recorded benchmark.
+- Throughput (transactions per second), duration, success, and failure reporting.
+- Automated tests for concurrency, idempotency, and insufficient balance.
 
 ---
 
@@ -79,6 +99,7 @@ The backend also includes transaction safeguards such as database row locking, i
 | Frontend tooling | Vite 8, npm |
 | Backend | Java 21, Spring Boot 3.5.6, Spring Web |
 | Security | Spring Security, JWT (JJWT 0.12.6), BCrypt password encoder |
+| Validation | Spring Boot Starter Validation |
 | Database | MySQL 8 |
 | Database access | JDBC, Spring `JdbcTemplate`, HikariCP |
 | Build tools | Maven, npm |
@@ -92,119 +113,120 @@ The backend also includes transaction safeguards such as database row locking, i
 ## Application Architecture
 
 ```text
-                    ┌──────────────────────────┐
-                    │      React + Vite        │
-                    │   Finora Web Interface   │
-                    └────────────┬─────────────┘
-                                 │ HTTP / REST
-                                 ▼
-                    ┌──────────────────────────┐
-                    │     Spring Boot API      │
-                    │                          │
-                    │ Controllers / Services   │
-                    │ JWT Authentication       │
-                    │ Validation / Exceptions  │
-                    │ Transaction Processing   │
-                    └────────────┬─────────────┘
-                                 │ JDBC
-                                 ▼
-                    ┌──────────────────────────┐
-                    │         MySQL 8          │
-                    │                          │
-                    │ Customers / Accounts     │
-                    │ Transactions / Audit     │
-                    │ Failed Transactions      │
-                    │ Application Users        │
-                    └──────────────────────────┘
+                 CUSTOMER / ADMIN BROWSER
+                           |
+                           v
+                 REACT + VITE FRONTEND
+                 - Login and dashboards
+                 - Customer transactions
+                 - Transaction PIN UI
+                 - Spending analytics
+                 - Admin reports
+                           |
+                       HTTP / REST
+                           |
+                           v
+                 SPRING BOOT APPLICATION
+                 - REST Controllers
+                 - JWT Authentication Filter
+                 - Role-based Authorization
+                 - Request Validation
+                 - Services and Business Rules
+                 - Transaction Management
+                 - JDBC Repositories
+                           |
+                           v
+                       MYSQL 8
+                 - customers
+                 - accounts
+                 - transactions
+                 - transaction_audit
+                 - failed_transactions
+                 - idempotency_key_locks
+                 - app_users
+
+        Optional performance profile (port 8082)
+                           |
+                           v
+                 Performance result storage
+                 banking_performance_db
 ```
 
-The Vite development server proxies `/api` requests to the Spring Boot application on port `8080`. Requests under `/api/performance` are proxied to port `8082`, which is used by the optional performance profile.
+The normal backend profile uses port `8080`. The frontend Vite development server proxies normal `/api` requests to `http://localhost:8080`. Requests under `/api/performance` are configured to use the optional performance backend on port `8082`.
 
 ---
 
 ## Project Structure
 
-The main folders and files in the repository are organized as follows:
-
 ```text
 bankingtransactionsystem/
-│
-├── database/
-│   ├── schema.sql
-│   ├── seed-data.sql
-│   └── performance-queries.sql
-│
-├── docs/
-│   ├── architecture.md
-│   ├── er-diagram.md
-│   └── performance-report.md
-│
-├── frontend/
-│   ├── public/
-│   ├── src/
-│   │   ├── assets/
-│   │   ├── AdminDashboard.jsx
-│   │   ├── App.jsx
-│   │   ├── App.css
-│   │   ├── api.js
-│   │   ├── index.css
-│   │   └── main.jsx
-│   ├── index.html
-│   ├── package.json
-│   ├── package-lock.json
-│   └── vite.config.js
-│
-├── src/
-│   ├── main/
-│   │   ├── java/com/banking/bankingtransactionsystem/
-│   │   │   ├── auth/
-│   │   │   ├── config/
-│   │   │   ├── controller/
-│   │   │   ├── exception/
-│   │   │   ├── model/
-│   │   │   ├── performance/
-│   │   │   ├── repository/
-│   │   │   ├── service/
-│   │   │   ├── Account.java
-│   │   │   ├── DatabaseController.java
-│   │   │   └── BankingtransactionsystemApplication.java
-│   │   └── resources/
-│   │       ├── application.properties
-│   │       ├── application-performance.properties
-│   │       └── logback-spring.xml
-│   │
-│   └── test/
-│       ├── java/
-│       └── resources/
-│
-├── pom.xml
-└── README.md
+|
+|-- database/
+|   |-- schema.sql
+|   |-- seed-data.sql
+|   `-- performance-queries.sql
+|
+|-- docs/
+|   |-- architecture.md
+|   |-- er-diagram.md
+|   `-- performance-report.md
+|
+|-- frontend/
+|   |-- public/
+|   |-- src/
+|   |   |-- assets/
+|   |   |-- AdminDashboard.jsx
+|   |   |-- App.jsx
+|   |   |-- api.js
+|   |   |-- App.css
+|   |   |-- index.css
+|   |   `-- main.jsx
+|   |-- package.json
+|   |-- package-lock.json
+|   `-- vite.config.js
+|
+|-- src/
+|   |-- main/java/com/banking/bankingtransactionsystem/
+|   |   |-- auth/
+|   |   |-- config/
+|   |   |-- controller/
+|   |   |-- exception/
+|   |   |-- model/
+|   |   |-- performance/
+|   |   |-- repository/
+|   |   |-- service/
+|   |   |-- Account.java
+|   |   |-- DatabaseController.java
+|   |   `-- BankingtransactionsystemApplication.java
+|   `-- test/
+|       |-- java/
+|       `-- resources/
+|
+|-- pom.xml
+`-- README.md
 ```
 
-`target/`, `node_modules/`, and generated frontend build output are build/runtime artifacts and are not required to understand or build the source project.
+Generated folders such as `target/`, `frontend/node_modules/`, and `frontend/dist/` are build artifacts and are not required in source control.
 
 ---
 
-## Database
+## Database Design
 
-Finora uses MySQL 8. The main database configured in the application is:
-
-```text
-banking_db
-```
-
-The `database/schema.sql` file creates the following banking tables:
+The main application database is named `banking_db`.
 
 | Table | Purpose |
 |---|---|
-| `customers` | Customer profile information |
-| `accounts` | Bank account details and balances |
-| `transactions` | Deposit, withdrawal, and transfer records |
-| `transaction_audit` | Audit actions associated with transactions |
-| `failed_transactions` | Failed and rejected transaction attempts |
-| `idempotency_key_locks` | Coordinates idempotency-key processing |
+| `customers` | Stores customer profile information. |
+| `accounts` | Stores account numbers, account types, balances, and account status. |
+| `transactions` | Stores deposit, withdrawal, and transfer transaction records. |
+| `transaction_audit` | Stores audit actions associated with successful transaction records. |
+| `failed_transactions` | Stores failed and rejected attempts, including attempts that may not have a transaction ID. |
+| `idempotency_key_locks` | Coordinates processing for idempotency keys. |
+| `app_users` | Stores login identity, BCrypt password hash, role, customer association, active status, and transaction PIN hash. |
 
-The authentication repository also reads and writes an `app_users` table. **The current `database/schema.sql` file does not create this table**, so create it once in `banking_db` before using login or admin user-management functionality:
+### Important schema setup note
+
+The checked-in `database/schema.sql` creates the banking tables. The authentication code also requires an `app_users` table, and the current Java failure-tracking code uses `account_id`, `transaction_type`, and `amount` in `failed_transactions`. These authentication/failure-tracking additions are not all present in the base `schema.sql` file in this project archive. Apply the additional SQL below after running `database/schema.sql` on a fresh database.
 
 ```sql
 USE banking_db;
@@ -217,70 +239,77 @@ CREATE TABLE IF NOT EXISTS app_users (
     customer_id BIGINT DEFAULT NULL,
     active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    transaction_pin_hash VARCHAR(255) DEFAULT NULL,
     PRIMARY KEY (user_id),
     UNIQUE KEY uk_app_users_username (username),
     UNIQUE KEY uk_app_users_customer (customer_id),
     CONSTRAINT fk_app_users_customer
         FOREIGN KEY (customer_id) REFERENCES customers(customer_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+ALTER TABLE failed_transactions
+    ADD COLUMN account_id BIGINT NULL,
+    ADD COLUMN transaction_type VARCHAR(20) NULL,
+    ADD COLUMN amount DECIMAL(15,2) NULL;
 ```
 
-The application expects passwords in `app_users.password_hash` to be BCrypt hashes. Do not store plain-text passwords. Create an initial administrator account with a BCrypt hash generated by a trusted BCrypt utility, then use that account to sign in and create customer login accounts. The repository does not include a ready-to-use default admin username or password.
+If these columns or the `transaction_pin_hash` field already exist in your database, do not run the corresponding `ALTER TABLE` again. Check the table structure first to avoid duplicate-column errors. The `app_users` creation statement is safe to rerun because it uses `CREATE TABLE IF NOT EXISTS`.
+
+The `app_users.password_hash` and `app_users.transaction_pin_hash` fields must contain BCrypt hashes, not plain-text values. The repository does not provide a universal default administrator password. Create an initial administrator user using a BCrypt hash and a trusted local setup process.
 
 ### Database setup
 
 1. Install and start MySQL 8.
 2. Open MySQL Workbench or another MySQL client.
-3. Execute `database/schema.sql` to create `banking_db` and its banking tables.
-4. Execute the `app_users` table SQL shown above.
-5. Execute `database/seed-data.sql` if you want the sample customers and dedicated benchmark accounts.
-6. Configure `DB_PASSWORD` and `JWT_SECRET` as described below.
-
-The application configuration also references a separate database named `banking_performance_db`. It is used by the optional performance profile to store benchmark results. Create it before starting the application with that profile:
+3. Execute `database/schema.sql`.
+4. Execute the additional `app_users` and `failed_transactions` SQL shown above, after checking whether the columns already exist.
+5. Execute `database/seed-data.sql` if you want the supplied sample customers and benchmark accounts.
+6. Create the separate performance database if you intend to use the performance profile:
 
 ```sql
 CREATE DATABASE IF NOT EXISTS banking_performance_db;
 ```
 
-The performance code writes benchmark results to `performance_benchmark_results`. Ensure that table exists in `banking_performance_db` before requesting a benchmark or viewing benchmark results. The performance runner writes the result rows; the database schema script in this repository does not create the performance database or its result table.
+The performance profile also expects a `performance_benchmark_results` table in `banking_performance_db`. The benchmark runner writes result rows to this table; the base `database/schema.sql` does not create the performance database or that result table. Ensure the performance profile's database setup has been completed before using its report endpoints.
 
-> **Important:** The performance benchmark executes real deposit operations against the four dedicated benchmark accounts in `banking_db`. Use a local test database and the sample benchmark accounts. Do not run it against real or important account data.
+> **Benchmark safety:** The benchmark runner performs real deposit operations against four dedicated benchmark accounts in the main `banking_db`. It writes benchmark summary rows separately to `banking_performance_db`. Run it only with isolated test data, never against production or important account data.
 
 ---
 
 ## Prerequisites
 
-Install the following before running the project:
-
 - Java Development Kit (JDK) 21.
-- Apache Maven (or use the Maven wrapper if it is available in your checkout).
+- Apache Maven, or the Maven wrapper included in the repository.
 - MySQL Server 8.
-- Node.js compatible with the Vite version in `frontend/package.json` and npm.
-- MySQL Workbench (optional, for database management).
-- Postman (optional, for API testing).
+- Node.js and npm compatible with the Vite version in `frontend/package.json`.
+- MySQL Workbench (optional).
+- Postman (optional).
 
 ---
 
-## Configuration
+## Environment Configuration
 
-The backend reads database and JWT settings from environment variables.
-
-### Required environment variables
+The backend configuration uses environment variables for sensitive values.
 
 | Variable | Purpose |
 |---|---|
-| `DB_PASSWORD` | Password for the configured MySQL user (the current properties use `root`) |
-| `JWT_SECRET` | Base64-encoded secret used to sign JWTs |
+| `DB_PASSWORD` | Password for the configured MySQL user. The supplied configuration uses `root`. |
+| `JWT_SECRET` | Base64-encoded secret used to sign JWTs. |
 
-`JWT_SECRET` must be a valid Base64-encoded key with sufficient key length for the configured HMAC algorithm. Generate a strong random secret for local development and keep it private. Do not use an example or publicly shared secret in a deployed application.
+`JWT_SECRET` must be a strong Base64-encoded key with sufficient length for the configured HMAC signing algorithm. Keep it private and do not commit it to Git.
 
 ### Windows PowerShell
-
-Set the variables in the terminal where you will run the backend:
 
 ```powershell
 $env:DB_PASSWORD="your_mysql_password"
 $env:JWT_SECRET="your_base64_encoded_secret"
+```
+
+### Windows Command Prompt
+
+```cmd
+set DB_PASSWORD=your_mysql_password
+set JWT_SECRET=your_base64_encoded_secret
 ```
 
 ### macOS / Linux
@@ -290,95 +319,94 @@ export DB_PASSWORD='your_mysql_password'
 export JWT_SECRET='your_base64_encoded_secret'
 ```
 
-The current default backend configuration uses:
+The default local setup uses:
 
 - Main database: `banking_db`
 - MySQL username: `root`
-- Backend port: `8080`
-- JWT expiration: 24 hours (`86400000` milliseconds)
+- Normal backend port: `8080`
+- Performance backend port: `8082`
+- JWT expiration: 24 hours, according to the project README configuration.
 
-If your MySQL username, host, port, or database differs, update the corresponding values in `src/main/resources/application.properties` and, for the performance profile, `src/main/resources/application-performance.properties`.
+If your MySQL host, username, port, or database name differs, update the relevant values in `src/main/resources/application.properties` and `src/main/resources/application-performance.properties`.
 
 ---
 
 ## Run the Backend
 
-Open a terminal in the project root (the folder containing `pom.xml`).
+Open a terminal in the project root, where `pom.xml` is located.
 
-### Compile the project
+Compile the backend:
 
 ```bash
 mvn clean compile
 ```
 
-### Run the application
+Run the normal application:
 
 ```bash
 mvn spring-boot:run
 ```
 
-The backend starts at:
+The backend is available at:
 
 ```text
 http://localhost:8080
 ```
 
-### Database health check
+Database health endpoint:
 
 ```http
 GET http://localhost:8080/api/health/db
 ```
 
-This endpoint checks the application's connection to the configured main database.
+If using the Maven wrapper on Windows, run `mvnw.cmd` from the project root. For example:
+
+```cmd
+mvnw.cmd spring-boot:run
+```
 
 ---
 
 ## Run the Frontend
 
-Open a second terminal and move into the frontend directory:
+Open a second terminal:
 
 ```bash
 cd frontend
-```
-
-Install the dependencies:
-
-```bash
 npm ci
-```
-
-Start the Vite development server:
-
-```bash
 npm run dev
 ```
 
-Open the local URL printed by Vite in your terminal (Vite commonly uses `http://localhost:5173`).
+Open the local URL printed by Vite, normally:
 
-The frontend's `vite.config.js` proxies API requests to the backend at `http://localhost:8080`. Start the backend before using login and dashboard features.
+```text
+http://localhost:5173
+```
 
-To create a production frontend build:
+The backend should be running before using login, account, or transaction features.
+
+Create a production frontend build with:
 
 ```bash
 npm run build
 ```
 
-The generated build is placed in `frontend/dist/`. The repository does not include a production web-server deployment configuration for serving this build.
+The build output is generated in `frontend/dist/`.
 
 ---
 
-## Authentication and Roles
+## Authentication and Authorization
 
 Finora uses Spring Security and JSON Web Tokens (JWT).
 
-### Login
+### Login endpoint
 
 ```http
 POST /api/auth/login
 Content-Type: application/json
 ```
 
-Example request:
+Request:
 
 ```json
 {
@@ -387,7 +415,7 @@ Example request:
 }
 ```
 
-A successful login returns the username, role, customer ID (when applicable), and JWT. The frontend stores the token in browser `sessionStorage` and sends it in the `Authorization` header for protected API requests:
+A successful login response includes the username, role, customer ID where applicable, and JWT. The frontend stores the token in browser `sessionStorage` and sends it with protected requests:
 
 ```http
 Authorization: Bearer <JWT_TOKEN>
@@ -395,38 +423,124 @@ Authorization: Bearer <JWT_TOKEN>
 
 ### Roles
 
-| Role | Access |
+| Role | Intended access |
 |---|---|
-| `ADMIN` | Administrative user management, customer/account management, transaction and reporting views, and performance endpoints when enabled |
-| `CUSTOMER` | Own accounts, own account transaction history, and customer transaction operations |
+| `ADMIN` | Administrative customer/user/account management, reporting, and performance report access when enabled. |
+| `CUSTOMER` | Own accounts, own transaction history, transaction operations, transaction PIN setup, and own spending analytics. |
 
-The customer portal obtains the customer ID from the authenticated user rather than accepting an arbitrary customer ID from the browser for account listing.
+Customer account access is resolved from the authenticated user context. The customer portal does not rely on a customer ID supplied by the browser to decide whose accounts to return.
+
+---
+
+## Customer Transaction PIN
+
+Customers can configure a four-digit transaction PIN from the customer portal. During initial setup, the customer must provide the login password, the new PIN, and confirmation of the PIN. The backend checks the login password and requires the PIN and confirmation to match. The PIN is stored as a BCrypt hash in `app_users.transaction_pin_hash`.
+
+The customer interface checks PIN configuration status and prompts for setup when a PIN has not yet been configured. A transaction PIN is required for deposit, withdrawal, and transfer requests. The backend verifies the PIN before invoking the transaction service.
+
+### PIN endpoints
+
+| Method | Endpoint | Description | Access |
+|---|---|---|---|
+| POST | `/api/auth/transaction-pin/setup` | Configure the customer's transaction PIN. | Customer |
+| GET | `/api/auth/transaction-pin/status` | Check whether a transaction PIN is configured. | Customer |
+
+Setup request example:
+
+```json
+{
+  "loginPassword": "your_login_password",
+  "pin": "1234",
+  "confirmPin": "1234"
+}
+```
+
+The example PIN is for request-format illustration only. Do not reuse it as a real PIN. Never share a real PIN, password, or JWT in screenshots, logs, or source control.
+
+The PIN is a transaction confirmation layer; it does not replace JWT authentication or role-based authorization.
+
+---
+
+## Customer Spending Analytics
+
+The customer dashboard includes a Spending Analytics section. It requests analytics for the currently authenticated customer and a selected year.
+
+The dashboard presents:
+
+- Total deposits for the selected year.
+- Total withdrawals for the selected year.
+- Total transfers for the selected year.
+- Net cash flow.
+- Monthly deposit, withdrawal, and transfer summaries.
+- Monthly transaction counts.
+- A monthly cash-flow visualization and tabular summary.
+
+Net cash flow is calculated as:
+
+```text
+Net Cash Flow = Total Deposits - Total Withdrawals
+```
+
+Transfers are reported separately and are not included in this net cash-flow formula. The analytics endpoint validates the requested year and returns data for the authenticated customer's accounts.
+
+### Analytics endpoint
+
+```http
+GET /api/customer/analytics?year=2026
+```
+
+The `year` query parameter is optional in the backend; the endpoint currently defaults to `2026` if it is omitted. The frontend supplies the selected year.
+
+Example response shape:
+
+```json
+{
+  "year": 2026,
+  "totalDeposits": 7770.00,
+  "totalWithdrawals": 12150.00,
+  "totalTransfers": 5850.00,
+  "netCashFlow": -4380.00,
+  "monthlySummary": [
+    {
+      "monthNumber": 11,
+      "deposits": 1960.00,
+      "withdrawals": 8760.00,
+      "transfers": 3150.00,
+      "transactionCount": 22
+    }
+  ]
+}
+```
+
+The values above illustrate the response structure from a sample API test; they are not fixed seed data or guaranteed results. Analytics are based on the transaction records and account relationships in the configured database.
 
 ---
 
 ## REST API Reference
 
-Base backend URL:
+Base URL for the normal backend:
 
 ```text
 http://localhost:8080
 ```
 
-Protected endpoints require a valid JWT unless otherwise stated. Access is also restricted by role and security configuration.
+Protected endpoints require a valid JWT and the required role. The tables below summarize the controller routes found in the project; actual authorization is also determined by Spring Security configuration.
 
 ### Authentication
 
-| Method | Endpoint | Description | Access |
-|---|---|---|---|
-| POST | `/api/auth/login` | Authenticate a user and return a JWT | Public |
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/api/auth/login` | Authenticate and return a JWT. |
+| POST | `/api/auth/transaction-pin/setup` | Set up a customer transaction PIN. |
+| GET | `/api/auth/transaction-pin/status` | Check transaction PIN setup status. |
 
-### Customer management
+### Customers
 
-| Method | Endpoint | Description | Access |
-|---|---|---|---|
-| POST | `/api/customers` | Register a customer | Admin |
-| GET | `/api/customers` | Retrieve all customers | Admin |
-| GET | `/api/customers/{id}` | Retrieve a customer by ID | Admin |
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/api/customers` | Register a customer profile. |
+| GET | `/api/customers` | Retrieve customer records. |
+| GET | `/api/customers/{id}` | Retrieve a customer by ID. |
 
 Example customer request:
 
@@ -439,13 +553,13 @@ Example customer request:
 }
 ```
 
-### Account management
+### Accounts
 
-| Method | Endpoint | Description | Access |
-|---|---|---|---|
-| POST | `/api/accounts` | Create a bank account | Authenticated user; intended for admin workflow |
-| GET | `/api/accounts` | Retrieve all accounts | Authenticated user; used by admin dashboard |
-| GET | `/api/accounts/customer/{customerId}` | Retrieve accounts for a customer ID | Authenticated user; used by admin workflow |
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/api/accounts` | Create an account. |
+| GET | `/api/accounts` | Retrieve accounts for the administrative workflow. |
+| GET | `/api/accounts/customer/{customerId}` | Retrieve accounts for a specified customer in the administrative workflow. |
 
 Example account request:
 
@@ -457,66 +571,56 @@ Example account request:
 }
 ```
 
-Supported account types in the request validation:
-
-- `SAVINGS`
-- `CURRENT`
+Supported account types in request validation are `SAVINGS` and `CURRENT`.
 
 ### Customer portal
 
-| Method | Endpoint | Description | Access |
-|---|---|---|---|
-| GET | `/api/customer/accounts` | Retrieve accounts belonging to the logged-in customer | Customer |
-| GET | `/api/customer/accounts/{accountId}/transactions` | Retrieve transaction history for an account owned by the logged-in customer | Customer |
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/customer/accounts` | Retrieve accounts belonging to the logged-in customer. |
+| GET | `/api/customer/accounts/{accountId}/transactions` | Retrieve successful transaction history for an account owned by the logged-in customer. |
+| GET | `/api/customer/analytics?year=2026` | Retrieve yearly and monthly analytics for the logged-in customer. |
+
+The customer history endpoint also combines failure/rejection information in the customer portal response, as implemented in `CustomerPortalController`.
 
 ### Transactions
 
 Base path: `/api/transactions`
 
-| Method | Endpoint | Description | Access |
-|---|---|---|---|
-| POST | `/deposit` | Deposit money into an account | Customer |
-| POST | `/withdraw` | Withdraw money from an account | Customer |
-| POST | `/transfer` | Transfer money between accounts | Customer |
-| GET | `/` | Retrieve all transactions | Admin |
-| GET | `/account/{accountId}` | Retrieve transactions for an account | Admin |
-| GET | `/search` | Search transactions using supported filters | Admin |
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/api/transactions/deposit` | Deposit into a customer-owned account. Requires transaction PIN. |
+| POST | `/api/transactions/withdraw` | Withdraw from a customer-owned account. Requires transaction PIN. |
+| POST | `/api/transactions/transfer` | Transfer from a customer-owned source account. Requires transaction PIN. |
+| GET | `/api/transactions` | Retrieve transaction records for administrative use. |
+| GET | `/api/transactions/account/{accountId}` | Retrieve transactions for an account. |
+| GET | `/api/transactions/search` | Search transactions using supported filters. |
 
-#### Deposit request
-
-```http
-POST /api/transactions/deposit
-```
+Deposit request example:
 
 ```json
 {
   "accountId": 1,
   "amount": 500.00,
   "description": "Cash deposit",
-  "idempotencyKey": "DEPOSIT-TEST-001"
+  "idempotencyKey": "DEPOSIT-TEST-001",
+  "transactionPin": "1234"
 }
 ```
 
-#### Withdrawal request
-
-```http
-POST /api/transactions/withdraw
-```
+Withdrawal request example:
 
 ```json
 {
   "accountId": 1,
   "amount": 200.00,
   "description": "Cash withdrawal",
-  "idempotencyKey": "WITHDRAW-TEST-001"
+  "idempotencyKey": "WITHDRAW-TEST-001",
+  "transactionPin": "1234"
 }
 ```
 
-#### Transfer request
-
-```http
-POST /api/transactions/transfer
-```
+Transfer request example:
 
 ```json
 {
@@ -524,22 +628,21 @@ POST /api/transactions/transfer
   "toAccountId": 2,
   "amount": 100.00,
   "description": "Account transfer",
-  "idempotencyKey": "TRANSFER-TEST-001"
+  "idempotencyKey": "TRANSFER-TEST-001",
+  "transactionPin": "1234"
 }
 ```
 
-Use account IDs that exist in your local database. Use a new idempotency key for each new logical transaction. Reusing a key is intended to prevent the same request from being applied again.
+These PIN values are placeholders only. Use a test PIN configured in your local environment, and never publish a real PIN. Use valid account IDs and a new idempotency key for each new logical transaction.
 
-#### Transaction search parameters
-
-The search endpoint supports optional query parameters:
+Transaction search supports these optional parameters:
 
 | Parameter | Description |
 |---|---|
-| `transactionType` | Filter by transaction type |
-| `status` | Filter by transaction status |
-| `startDate` | Filter transactions from a date/time |
-| `endDate` | Filter transactions up to a date/time |
+| `transactionType` | Filter by transaction type. |
+| `status` | Filter by transaction status. |
+| `startDate` | Filter from a date/time. |
+| `endDate` | Filter up to a date/time. |
 
 Example:
 
@@ -547,25 +650,23 @@ Example:
 GET /api/transactions/search?transactionType=DEPOSIT&status=SUCCESS
 ```
 
-Date values should use the ISO date-time format expected by the backend.
-
 ### Audit and failed transactions
 
-| Method | Endpoint | Description | Access |
-|---|---|---|---|
-| GET | `/api/audit` | Retrieve audit records | Authenticated user; used by admin dashboard |
-| GET | `/api/audit/transaction/{transactionId}` | Retrieve audit records for a transaction | Authenticated user |
-| GET | `/api/failed-transactions` | Retrieve failed/rejected transaction records | Authenticated user; used by admin dashboard |
-| GET | `/api/failed-transactions/transaction/{transactionId}` | Retrieve failed records for a transaction | Authenticated user |
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/audit` | Retrieve audit records. |
+| GET | `/api/audit/transaction/{transactionId}` | Retrieve audit records for a transaction. |
+| GET | `/api/failed-transactions` | Retrieve failed and rejected transaction records. |
+| GET | `/api/failed-transactions/transaction/{transactionId}` | Retrieve failed records associated with a transaction ID. |
 
 ### Admin user management
 
-| Method | Endpoint | Description | Access |
-|---|---|---|---|
-| GET | `/api/admin/users` | List application users | Admin |
-| POST | `/api/admin/users` | Create a customer login account | Admin |
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/admin/users` | List application users. |
+| POST | `/api/admin/users` | Create a customer login account. |
 
-Example request to create a customer login:
+Example request:
 
 ```json
 {
@@ -579,49 +680,71 @@ The current controller requires a password of at least 12 characters and a valid
 
 ### Health check
 
-| Method | Endpoint | Description | Access |
-|---|---|---|---|
-| GET | `/api/health/db` | Check database connectivity and return the connected database name | Public |
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/health/db` | Check database connectivity and return the connected database name. |
 
 ### Performance endpoints
 
-These endpoints are available only when the backend is started with the `performance` Spring profile:
+These routes are available only when the backend is started with the `performance` Spring profile:
 
-| Method | Endpoint | Description | Access |
-|---|---|---|---|
-| GET | `/api/performance/results` | Retrieve saved benchmark results | Admin |
-| POST | `/api/performance/run` | Start the benchmark asynchronously | Admin |
-| GET | `/api/performance/status` | Retrieve benchmark execution status | Admin |
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/performance/results` | Retrieve saved benchmark results. |
+| POST | `/api/performance/run` | Start the benchmark asynchronously. |
+| GET | `/api/performance/status` | Retrieve benchmark execution status. |
+
+The performance endpoints are intended for an administrator according to the security configuration.
 
 ---
 
 ## Transaction Processing and Reliability
 
-### Pessimistic locking
+### Database transactions
 
-The transaction service locks account rows while processing balance changes. This helps prevent concurrent requests from reading and updating the same balance in an unsafe order.
+Transaction operations use Spring transaction management so related database updates can commit together or roll back when an operation fails. This helps prevent partial balance updates.
 
-### Transfer lock ordering
+### Pessimistic account locking
 
-For transfers, the service locks the two account rows in ascending account ID order. A consistent lock order helps reduce avoidable deadlock risk when transfers run concurrently.
+The transaction service uses database row locking (`SELECT ... FOR UPDATE`) when it reads accounts for balance-changing operations. This coordinates concurrent operations that target the same account.
+
+### Deterministic transfer lock ordering
+
+For transfers, account rows are locked in ascending account ID order. Consistent lock ordering reduces avoidable deadlock risk when multiple transfers execute concurrently.
 
 ### Idempotency
 
-Transaction requests include an idempotency key. The backend checks and coordinates key usage so that a repeated request with the same key does not apply the same balance update multiple times.
+Transaction requests include an idempotency key. The backend coordinates key processing so that retrying the same logical request does not apply the same balance change multiple times. Clients should generate a unique key for each new logical transaction and reuse it only when retrying that same request.
+
+### Balance validation
+
+The application validates transaction amounts and available balances. Withdrawals and transfers that exceed the available balance are rejected. The database also defines a non-negative account balance check constraint in the supplied schema.
 
 ### Audit and failure tracking
 
-The system stores transaction records and related audit information. Failed or rejected attempts are recorded separately in `failed_transactions`. A failed attempt may not have a transaction ID if the request was rejected before a transaction record was created.
-
-### Validation
-
-Transaction request validation includes checks for required values, valid account IDs, positive transaction amounts, and required idempotency keys. The backend also checks business rules such as sufficient balance before completing withdrawals or transfers.
+Successful transaction records are associated with audit information. Failed and rejected attempts are stored separately in `failed_transactions`. A rejected attempt can have a null transaction ID when no transaction row was created. The current Java code also records account ID, transaction type, and amount for failed attempts; make sure the database migration in [Database Design](#database-design) has been applied.
 
 ---
 
-## Testing
+## Admin Dashboard and Reports
 
-The repository contains the following test classes:
+The admin dashboard provides customer and account management, account balance overview, transaction-related reports, failed transaction summaries, and performance reporting.
+
+The current frontend limits the account balance overview to the top 10 account entries. Reports include account activity and daily transaction totals, and failed transaction information is grouped for review. The dashboard also retrieves the saved performance results from the performance API when that profile is running.
+
+The SQL report file contains queries for:
+
+1. Top accounts by transaction volume.
+2. Failed transactions grouped by reason.
+3. Daily transaction amount grouped by transaction type.
+4. Accounts with more than a specified number of transactions.
+5. Transaction history for a customer.
+
+---
+
+## Automated Testing
+
+The repository contains these test classes:
 
 - `BankingtransactionsystemApplicationTests`
 - `TransactionConcurrencyTest`
@@ -634,7 +757,7 @@ Run the full test suite from the project root:
 mvn test
 ```
 
-Run an individual test class:
+Run individual test classes:
 
 ```bash
 mvn -Dtest=TransactionConcurrencyTest test
@@ -642,132 +765,138 @@ mvn -Dtest=TransactionIdempotencyTest test
 mvn -Dtest=TransactionInsufficientBalanceTest test
 ```
 
-The concurrency test checks concurrent transaction behavior. The idempotency test checks duplicate-request handling. The insufficient-balance test covers a transaction that should be rejected when the available balance is inadequate.
+The tests cover concurrency behavior, duplicate request/idempotency handling, and insufficient-balance rejection. The concurrency scenario is designed to check that concurrent withdrawals do not cause an account balance to become negative.
 
-Test outcomes depend on the current environment and database configuration. Run the tests locally before reporting them as passing.
+Test results depend on the local database and environment configuration. Run the tests in your own development environment before describing a test as passing. The test configuration may connect to the configured MySQL database, so use test data and understand the test setup before running the suite.
 
 ---
 
 ## Performance Benchmark
 
-The project includes an optional performance profile and a benchmark runner. The recorded report processes 50,000 deposit transactions for each worker configuration: 1, 5, 10, and 20 workers.
+The project includes an optional performance profile and `PerformanceTestRunner`. The recorded benchmark processes 50,000 deposit transactions for each worker configuration: 1, 5, 10, and 20 workers.
 
-### Recorded results
+### Recorded benchmark results
 
-| Workers | Transactions | Successful | Failed | Time (seconds) | Throughput (TPS) |
+| Workers | Transactions | Successful | Failed | Duration (seconds) | Throughput (TPS) |
 |---:|---:|---:|---:|---:|---:|
 | 1 | 50,000 | 50,000 | 0 | 352.94 | 141.67 |
 | 5 | 50,000 | 50,000 | 0 | 106.62 | 468.94 |
 | 10 | 50,000 | 50,000 | 0 | 107.04 | 467.11 |
 | 20 | 50,000 | 50,000 | 0 | 112.16 | 445.80 |
 
-**Best recorded throughput:** 468.94 transactions per second with 5 workers.
+**Highest recorded throughput:** approximately **468.94 TPS** with 5 workers.
 
-In this recorded test, increasing the worker count beyond five did not improve throughput. This may indicate contention or a database/connection-pool bottleneck; further profiling would be needed to identify the exact cause.
+In this recorded run, increasing the worker count beyond five did not improve throughput. This may indicate contention or a database/connection-pool bottleneck; further profiling would be required to determine the exact cause.
 
-### Important benchmark safety note
+### Benchmark data safety
 
-The benchmark runner performs deposit operations against four dedicated accounts identified by their account numbers in `PerformanceTestRunner`. The transactions update balances and create transaction records in the main `banking_db` database. Benchmark summary rows are stored separately in `banking_performance_db`.
+The benchmark runner performs real deposit operations against four dedicated benchmark accounts in the main `banking_db`. Those operations update account balances and create transaction records in the main database. Benchmark summary rows are stored separately in `banking_performance_db`.
 
-Run the benchmark only in an isolated local/test environment after loading the supplied seed data and confirming that the four benchmark accounts are present and active. Do not run it against production, real, or important account data.
+Run the benchmark only in an isolated local/test environment after verifying the dedicated benchmark accounts. Do not run it against production, real, or important account data. Starting the performance profile does not itself mean a benchmark has run; the benchmark is triggered by its run endpoint or runner invocation.
 
-### Enable the performance profile
+### Run the performance profile
 
-The performance profile uses `application-performance.properties` and runs the backend on port `8082`:
+The performance profile uses `application-performance.properties` and is configured for port `8082`:
 
 ```bash
 mvn spring-boot:run -Dspring-boot.run.profiles=performance
 ```
 
-The frontend Vite configuration already proxies `/api/performance` requests to `http://localhost:8082`. For the normal banking application, run the default profile on port `8080` as described earlier.
+For Windows Maven wrapper:
 
-See `docs/performance-report.md` for the detailed recorded report and SQL execution-plan observations. The benchmark results above are historical recorded measurements, not a guarantee of performance on another machine.
+```cmd
+mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=performance"
+```
+
+The frontend Vite configuration proxies `/api/performance` requests to `http://localhost:8082`. The normal banking backend runs separately on port `8080`.
+
+**Do not call `POST /api/performance/run` unless you intentionally want to execute the benchmark and have confirmed that the database contains isolated test data.** The results table can be viewed with the GET endpoint without starting another benchmark.
+
+See `docs/performance-report.md` for the detailed recorded report and SQL execution-plan notes. These are historical measurements and are not a performance guarantee for other machines or database configurations.
 
 ---
 
 ## Logging
 
-Finora uses Logback with the Logstash Logback Encoder to emit structured JSON logs to the console.
+The backend uses Logback and the Logstash Logback Encoder to produce structured JSON logs. Transaction-related log events can include fields such as:
 
-Transaction log events can include fields such as:
+- Timestamp.
+- Message and log level.
+- Transaction ID, where available.
+- Account ID.
+- Thread information.
+- Operation type.
+- Result or outcome.
+- Duration.
+- Error category for rejected or failed operations, where available.
 
-- `@timestamp`
-- `message`
-- `result`
-- `transactionId`
-- `accountId`
-- `thread`
-- `operation`
-- `durationMs`
+A rejected request may not have a transaction ID if no transaction record was created. Passwords, transaction PINs, JWTs, and database credentials must never be written to application logs.
 
-Rejected attempts may include an error category and may not have a transaction ID if no transaction row was created. Never write passwords, JWTs, or other secrets to application logs.
+Generated log files are runtime artifacts. They should generally be excluded from source control rather than committed with application source code.
 
 ---
 
 ## Documentation and SQL Reports
 
-Additional documentation is available in the repository:
-
 | File | Description |
 |---|---|
-| `docs/architecture.md` | Application architecture and transaction-processing details |
-| `docs/er-diagram.md` | Database entities and relationships |
-| `docs/performance-report.md` | Recorded benchmark results and performance analysis |
-| `database/schema.sql` | Main banking database schema |
-| `database/seed-data.sql` | Sample customers and dedicated benchmark accounts |
-| `database/performance-queries.sql` | SQL reporting queries |
-
-The SQL report file includes queries for:
-
-1. Top accounts by transaction volume.
-2. Failed transactions grouped by reason.
-3. Daily transaction amount grouped by transaction type.
-4. Accounts with more than a specified number of transactions.
-5. Transaction history for a customer.
+| `docs/architecture.md` | Application architecture and transaction-processing flow. |
+| `docs/er-diagram.md` | Database entities and relationships. |
+| `docs/performance-report.md` | Historical benchmark results and performance analysis. |
+| `database/schema.sql` | Main banking database schema. |
+| `database/seed-data.sql` | Sample customers, accounts, and benchmark accounts. |
+| `database/performance-queries.sql` | SQL reporting queries. |
 
 ---
 
 ## Troubleshooting
 
-| Problem | Things to check |
+| Problem | Checks |
 |---|---|
 | Backend cannot connect to MySQL | Confirm MySQL is running, `banking_db` exists, and `DB_PASSWORD` is correct. |
-| Application reports a missing JWT secret | Set `JWT_SECRET` to a valid Base64-encoded secret before starting Spring Boot. |
-| Login fails or reports a database table error | Confirm `app_users` exists, an active user is present, the username is correct, and the stored password is a BCrypt hash. |
-| Frontend cannot reach the API | Start the backend on port `8080`, then restart the Vite development server if needed. |
-| Customer cannot view accounts | Confirm the user has role `CUSTOMER`, has a valid `customer_id`, and that customer has accounts. |
-| Performance endpoints return not found | Start the backend with the `performance` profile; it runs on port `8082`. |
-| Benchmark cannot find its accounts | Execute `database/seed-data.sql` and verify the four dedicated benchmark accounts are active. |
-| Benchmark result query fails | Confirm `banking_performance_db` and `performance_benchmark_results` exist. |
+| JWT secret error | Set a valid Base64-encoded `JWT_SECRET` before starting Spring Boot. |
+| Login fails with a table/column error | Confirm `app_users` exists and includes `transaction_pin_hash`; check that the username is active and its password is stored as a BCrypt hash. |
+| Transaction PIN setup fails | Confirm the authenticated user has the `CUSTOMER` role, the login password is correct, and the PIN and confirmation meet the four-digit requirement. |
+| Transaction PIN column error | Confirm `app_users.transaction_pin_hash` exists. |
+| Failed transaction insert/query fails | Confirm the `failed_transactions` table includes `account_id`, `transaction_type`, and `amount` as required by the current repository code. |
+| Customer analytics endpoint fails | Confirm the customer is authenticated, the analytics repository is configured, and the transaction/account tables contain the expected records. |
+| Frontend cannot reach the API | Start the normal backend on port `8080`; restart Vite if its proxy configuration has changed. |
+| Vite says another process is using port `5173` | Check whether a Vite server is already running in another terminal; use that server or stop the old process before starting another. |
+| Performance endpoints return not found | Start the backend with the `performance` profile on port `8082`. |
+| Performance results query fails | Confirm `banking_performance_db` and `performance_benchmark_results` exist and the performance datasource is configured. |
+| Benchmark cannot find its accounts | Load the seed data and verify the four dedicated benchmark accounts are present and active. |
 
 ---
 
 ## Security Notes
 
 - Keep `DB_PASSWORD` and `JWT_SECRET` outside source control.
-- Do not commit real credentials, tokens, or private configuration files.
-- Store user passwords as BCrypt hashes, never as plain text.
+- Never commit `.env` files, real credentials, access tokens, or customer secrets.
+- Store login passwords and transaction PINs as BCrypt hashes, never plain text.
+- Do not share real transaction PINs in screenshots, logs, documentation, or support messages.
 - Use strong, unique passwords for administrator and customer accounts.
-- Keep JWT signing secrets private and rotate them if they are exposed.
+- Keep JWT signing secrets private and rotate them if exposed.
 - Use HTTPS and secure deployment configuration before exposing the application publicly.
-- Run performance tests only against isolated test data.
-- Review authorization rules before exposing administrative or transaction endpoints in a public deployment.
+- Run performance benchmarks only against isolated test data because they modify account balances and create transaction records.
+- Review authorization rules before exposing administrative, audit, or transaction endpoints publicly.
 
 ---
 
 ## Future Improvements
 
-- Add broader automated integration and end-to-end tests.
+- Add broader automated integration tests for authentication, transaction PIN verification, analytics, and reporting endpoints.
 - Add production deployment configuration for the frontend and backend.
-- Add monitoring and metrics for database connections, transaction latency, and application health.
-- Expand reporting and administrative controls.
-- Improve database query performance for larger datasets.
-- Add automated database migration/versioning support.
+- Add database migration/versioning tooling so schema changes can be applied consistently.
+- Add monitoring for database connections, transaction latency, and application health.
+- Expand administrative reporting and filtering.
+- Profile database queries and connection-pool behavior under different workloads.
+- Add transaction PIN attempt throttling and lockout controls before production deployment.
+- Review and strengthen endpoint-level authorization for all administrative and reporting routes.
 
 ---
 
 ## Author
 
-**Finora – Banking Transaction Management System**
+**Finora – Banking Transaction Processing System**
 
-A full-stack project demonstrating frontend development, REST API design, database integration, authentication, transaction processing, concurrency control, and performance analysis.
+A full-stack project demonstrating React frontend development, Spring Boot REST API design, MySQL integration, JWT authentication, transaction PIN verification, banking transaction processing, concurrency control, idempotency, audit and failure tracking, customer analytics, automated testing, and performance analysis.
