@@ -1,8 +1,7 @@
-
 import finoraLogo from './assets/Finora logo.png'
 import { useEffect, useState } from 'react'
 import AdminDashboard from './AdminDashboard'
-import { apiFetch, clearSession, readSession, saveSession } from './api'
+import { apiFetch, clearSession, readSession, saveSession, updateSessionUser } from './api'
 import './App.css'
 
 function App() {
@@ -94,6 +93,19 @@ function App() {
 
   if (session?.user?.role === 'ADMIN') {
     return <AdminDashboard user={session.user} onLogout={handleLogout} />
+  }
+
+  if (session?.user?.role === 'CUSTOMER' && session.user.mustChangePassword) {
+    return (
+      <ChangePasswordScreen
+        user={session.user}
+        onPasswordChanged={() => {
+          updateSessionUser({ mustChangePassword: false })
+          setSession(readSession())
+        }}
+        onLogout={handleLogout}
+      />
+    )
   }
 
   if (session?.user?.role === 'CUSTOMER') {
@@ -194,6 +206,151 @@ function App() {
   )
 }
 
+function ChangePasswordScreen({ user, onPasswordChanged, onLogout }) {
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [success, setSuccess] = useState('')
+
+  async function handleSubmit(event) {
+    event.preventDefault()
+    setError('')
+    setSuccess('')
+
+    if (newPassword.length < 8) {
+      setError('Your new password must contain at least 8 characters.')
+      return
+    }
+    if (newPassword !== confirmPassword) {
+      setError('The new passwords do not match.')
+      return
+    }
+    if (currentPassword === newPassword) {
+      setError('Your new password must be different from the temporary password.')
+      return
+    }
+
+    try {
+      setLoading(true)
+      const response = await apiFetch('/api/auth/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPassword, newPassword, confirmPassword }),
+      })
+
+      if (!response.ok) {
+        throw new Error(await readError(response, 'Unable to change your password.'))
+      }
+
+      setSuccess('Password changed successfully. Opening your customer dashboard...')
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
+      onPasswordChanged()
+    } catch (err) {
+      setError(err.message || 'Unable to change your password.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <main className="login-page">
+      <section className="login-shell">
+        <aside className="login-visual-panel">
+          <div className="login-visual-brand">
+            <span className="login-logo-wrap">
+              <img className="finora-logo" src={finoraLogo} alt="Finora Logo" />
+            </span>
+            <span>Finora</span>
+          </div>
+          <div className="login-visual-copy">
+            <span className="login-eyebrow">SECURE YOUR ACCOUNT</span>
+            <h1>Create your personal password.</h1>
+            <p>Your temporary password has helped you sign in. Set a new password that only you know before continuing.</p>
+            <div className="login-benefits">
+              <div><span className="benefit-mark">✓</span><span>Use a unique password</span></div>
+              <div><span className="benefit-mark">✓</span><span>Keep your login details private</span></div>
+              <div><span className="benefit-mark">✓</span><span>Your transaction PIN stays separate</span></div>
+            </div>
+          </div>
+          <p className="login-visual-footer">FINORA BANKING · SIMPLE. CLEAR. SECURE.</p>
+        </aside>
+
+        <section className="login-form-panel">
+          <div className="login-card">
+            <div className="login-heading">
+              <span className="login-welcome-tag">FIRST-TIME SIGN IN</span>
+              <h2>Change your password</h2>
+              <p>Hello {user?.username || 'Customer'}, create a new login password to continue.</p>
+            </div>
+
+            <form onSubmit={handleSubmit} className="login-form">
+              <div className="form-group">
+                <label htmlFor="current-login-password">Current temporary password</label>
+                <input
+                  id="current-login-password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={currentPassword}
+                  onChange={(event) => setCurrentPassword(event.target.value)}
+                  disabled={loading}
+                  required
+                />
+              </div>
+              <div className="form-group">
+                <label htmlFor="new-login-password">New password</label>
+                <input
+                  id="new-login-password"
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                  disabled={loading}
+                  required
+                />
+                <small>Use at least 8 characters.</small>
+              </div>
+              <div className="form-group">
+                <label htmlFor="confirm-login-password">Confirm new password</label>
+                <input
+                  id="confirm-login-password"
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={8}
+                  value={confirmPassword}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  disabled={loading}
+                  required
+                />
+              </div>
+
+              {error && <p className="form-error login-error" role="alert">{error}</p>}
+              {success && <p className="form-success" role="status">{success}</p>}
+
+              <button type="submit" className="login-submit" disabled={loading}>
+                {loading ? 'Updating password...' : 'Update Password'}
+                <span aria-hidden="true">→</span>
+              </button>
+            </form>
+            <button type="button" className="view-button" onClick={onLogout} disabled={loading} style={{ marginTop: '12px', width: '100%' }}>
+              Logout
+            </button>
+            <div className="login-security-note">
+              <span className="security-symbol">✓</span>
+              <p>Your password is stored securely as a one-way hash.</p>
+            </div>
+          </div>
+          <p className="login-copyright">© {new Date().getFullYear()} Finora. All rights reserved.</p>
+        </section>
+      </section>
+    </main>
+  )
+}
+
 function CustomerDashboard({ user, onLogout }) {
   const [accounts, setAccounts] = useState([])
   const [transactions, setTransactions] = useState([])
@@ -229,6 +386,61 @@ function CustomerDashboard({ user, onLogout }) {
   const [pinModalOpen, setPinModalOpen] = useState(false)
   const [transactionPin, setTransactionPin] = useState('')
   const [pendingTransaction, setPendingTransaction] = useState(null)
+
+  // Change-password panel state
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false)
+  const [changeCurrentPassword, setChangeCurrentPassword] = useState('')
+  const [changeNewPassword, setChangeNewPassword] = useState('')
+  const [changeConfirmPassword, setChangeConfirmPassword] = useState('')
+  const [changePasswordError, setChangePasswordError] = useState('')
+  const [changePasswordSuccess, setChangePasswordSuccess] = useState('')
+  const [changePasswordSubmitting, setChangePasswordSubmitting] = useState(false)
+
+  async function handleDashboardPasswordChange(event) {
+    event.preventDefault()
+    setChangePasswordError('')
+    setChangePasswordSuccess('')
+
+    if (changeNewPassword.length < 8) {
+      setChangePasswordError('New password must contain at least 8 characters.')
+      return
+    }
+    if (changeNewPassword !== changeConfirmPassword) {
+      setChangePasswordError('New passwords do not match.')
+      return
+    }
+    if (changeCurrentPassword === changeNewPassword) {
+      setChangePasswordError('New password must be different from your current password.')
+      return
+    }
+
+    try {
+      setChangePasswordSubmitting(true)
+      const response = await apiFetch('/api/auth/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          currentPassword: changeCurrentPassword,
+          newPassword: changeNewPassword,
+          confirmPassword: changeConfirmPassword,
+        }),
+      })
+
+      if (!response.ok) {
+        throw new Error(await readError(response, 'Unable to change your password.'))
+      }
+
+      setChangePasswordSuccess('Your password has been changed successfully.')
+      setChangeCurrentPassword('')
+      setChangeNewPassword('')
+      setChangeConfirmPassword('')
+      updateSessionUser({ mustChangePassword: false })
+    } catch (err) {
+      setChangePasswordError(err.message || 'Unable to change your password.')
+    } finally {
+      setChangePasswordSubmitting(false)
+    }
+  }
 
   async function loadPinStatus() {
     setPinStatusLoading(true)
@@ -547,6 +759,18 @@ function CustomerDashboard({ user, onLogout }) {
           <a className="nav-item" href="#customer-analytics">
             <span className="nav-icon">◷</span> Spending Analytics
           </a>
+          <button
+            type="button"
+            className="nav-item"
+            onClick={() => {
+              setChangePasswordError('')
+              setChangePasswordSuccess('')
+              setChangePasswordOpen(true)
+            }}
+            style={{ width: '100%', border: 0, background: 'transparent', textAlign: 'left', cursor: 'pointer' }}
+          >
+            <span className="nav-icon">🔒</span> Change Password
+          </button>
         </nav>
 
         <div className="sidebar-bottom">
@@ -938,6 +1162,81 @@ function CustomerDashboard({ user, onLogout }) {
           </section>
         </section>
       </main>
+
+      {changePasswordOpen && (
+        <div style={modalOverlayStyle}>
+          <div style={modalCardStyle}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+              <h2 style={{ marginTop: 0 }}>Change Password</h2>
+              <button
+                type="button"
+                className="view-button"
+                onClick={() => {
+                  if (!changePasswordSubmitting) {
+                    setChangePasswordOpen(false)
+                    setChangePasswordError('')
+                    setChangePasswordSuccess('')
+                    setChangeCurrentPassword('')
+                    setChangeNewPassword('')
+                    setChangeConfirmPassword('')
+                  }
+                }}
+                disabled={changePasswordSubmitting}
+                aria-label="Close change password"
+              >
+                ✕
+              </button>
+            </div>
+            <p>Enter your current password and choose a new password for your Finora account.</p>
+            <form onSubmit={handleDashboardPasswordChange} className="customer-form">
+              <div className="form-group">
+                <label htmlFor="dashboard-current-password">Current Password</label>
+                <input
+                  id="dashboard-current-password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={changeCurrentPassword}
+                  onChange={(event) => setChangeCurrentPassword(event.target.value)}
+                  disabled={changePasswordSubmitting}
+                  required
+                />
+              </div>
+              <div className="form-group">
+                <label htmlFor="dashboard-new-password">New Password</label>
+                <input
+                  id="dashboard-new-password"
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={8}
+                  value={changeNewPassword}
+                  onChange={(event) => setChangeNewPassword(event.target.value)}
+                  disabled={changePasswordSubmitting}
+                  required
+                />
+                <small>Use at least 8 characters.</small>
+              </div>
+              <div className="form-group">
+                <label htmlFor="dashboard-confirm-password">Confirm New Password</label>
+                <input
+                  id="dashboard-confirm-password"
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={8}
+                  value={changeConfirmPassword}
+                  onChange={(event) => setChangeConfirmPassword(event.target.value)}
+                  disabled={changePasswordSubmitting}
+                  required
+                />
+              </div>
+              {changePasswordError && <p className="form-error" role="alert">{changePasswordError}</p>}
+              {changePasswordSuccess && <p className="form-success" role="status">{changePasswordSuccess}</p>}
+              <button type="submit" className="login-submit" disabled={changePasswordSubmitting}>
+                {changePasswordSubmitting ? 'Updating Password...' : 'Update Password'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
 
       {pinStatusLoading && (
         <div style={modalOverlayStyle}>

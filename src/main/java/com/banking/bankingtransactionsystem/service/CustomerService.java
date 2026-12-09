@@ -9,21 +9,28 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.security.SecureRandom;
 import java.util.List;
 
 @Service
 public class CustomerService {
-
     private final CustomerRepository customerRepository;
     private final AppUserRepository appUserRepository;
     private final PasswordEncoder passwordEncoder;
+    private final EmailService emailService;
+
+    private static final String CHARACTERS =
+            "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789@#$";
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     public CustomerService(CustomerRepository customerRepository,
                            AppUserRepository appUserRepository,
-                           PasswordEncoder passwordEncoder) {
+                           PasswordEncoder passwordEncoder,
+                           EmailService emailService) {
         this.customerRepository = customerRepository;
         this.appUserRepository = appUserRepository;
         this.passwordEncoder = passwordEncoder;
+        this.emailService = emailService;
     }
 
     @Transactional
@@ -37,24 +44,38 @@ public class CustomerService {
             throw new IllegalArgumentException("Customer email already exists");
         }
         if (appUserRepository.existsByUsername(username)) {
-            throw new IllegalArgumentException("Username already exists. Please choose another username.");
+            throw new IllegalArgumentException(
+                    "Username already exists. Please choose another username.");
         }
+
+        String temporaryPassword = generateTemporaryPassword();
 
         Customer customer = new Customer();
         customer.setFullName(fullName);
         customer.setEmail(email);
         customer.setPhone(phone);
         customer.setAddress(request.getAddress() == null ? null : request.getAddress().trim());
-
         Long customerId = customerRepository.save(customer);
-        String passwordHash = passwordEncoder.encode(request.getPassword());
 
+        String passwordHash = passwordEncoder.encode(temporaryPassword);
         try {
-            appUserRepository.createUser(username, passwordHash, "CUSTOMER", customerId);
+            appUserRepository.createUser(
+                    username, passwordHash, "CUSTOMER", customerId, true);
+
+            emailService.sendCustomerCredentials(email, username, temporaryPassword);
         } catch (DuplicateKeyException ex) {
-            // Runtime exception causes @Transactional to roll back the customer insert too.
-            throw new IllegalArgumentException("Username or customer login already exists.", ex);
+            throw new IllegalArgumentException(
+                    "Username or customer login already exists.", ex);
         }
+    }
+
+    private String generateTemporaryPassword() {
+        StringBuilder password = new StringBuilder();
+        for (int i = 0; i < 12; i++) {
+            int index = RANDOM.nextInt(CHARACTERS.length());
+            password.append(CHARACTERS.charAt(index));
+        }
+        return password.toString();
     }
 
     public List<Customer> getAllCustomers() {
