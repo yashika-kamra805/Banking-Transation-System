@@ -26,12 +26,54 @@ function getField(object, ...keys) {
   return null
 }
 
+// Reusable client-side pagination for customer and account records.
+function TablePagination({ page, pageSize, totalItems, onPageChange, itemLabel }) {
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize))
+  const currentPage = Math.min(page, totalPages - 1)
+  const start = totalItems === 0 ? 0 : currentPage * pageSize + 1
+  const end = Math.min((currentPage + 1) * pageSize, totalItems)
+
+  return (
+    <div className="table-pagination" style={{
+      display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+      gap: '12px', flexWrap: 'wrap', padding: '16px 4px 4px',
+    }}>
+      <span style={{ color: '#77758a', fontSize: '13px' }}>
+        Showing {start}-{end} of {totalItems} {itemLabel}
+      </span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <button type="button" className="view-button"
+          disabled={currentPage === 0}
+          onClick={() => onPageChange(currentPage - 1)}>
+          Previous
+        </button>
+        <span style={{ color: '#55516f', fontSize: '13px', minWidth: '76px', textAlign: 'center' }}>
+          Page {currentPage + 1} of {totalPages}
+        </span>
+        <button type="button" className="view-button"
+          disabled={currentPage >= totalPages - 1}
+          onClick={() => onPageChange(currentPage + 1)}>
+          Next
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function AdminDashboard({ user, onLogout }) {
   const [activePage, setActivePage] = useState('Dashboard')
 
   const [customers, setCustomers] = useState([])
   const [accounts, setAccounts] = useState([])
   const [transactions, setTransactions] = useState([])
+  const [transactionPage, setTransactionPage] = useState(0)
+  const [transactionPageSize, setTransactionPageSize] = useState(10)
+  const [transactionPageData, setTransactionPageData] = useState({
+    content: [], page: 0, size: 10, totalElements: 0, totalPages: 0,
+    first: true, last: true,
+  })
+  const [transactionPageLoading, setTransactionPageLoading] = useState(false)
+  const [transactionPageError, setTransactionPageError] = useState('')
 
   const [loading, setLoading] = useState(true)
   const [apiOnline, setApiOnline] = useState(false)
@@ -42,7 +84,9 @@ function AdminDashboard({ user, onLogout }) {
     { name: 'Dashboard', icon: '▦' },
     { name: 'Customers', icon: '♙' },
     { name: 'Accounts', icon: '▤' },
+    { name: 'Transactions', icon: '⇄' },
     { name: 'Reports', icon: '▥' },
+    { name: 'Performance Metrics', icon: '⚡' },
   ]
 
   // Load or refresh data from the main banking database.
@@ -176,6 +220,59 @@ function AdminDashboard({ user, onLogout }) {
     refreshDashboard()
   }, [])
 
+  // Load only the requested transaction page from the paginated admin API.
+  const loadTransactionPage = useCallback(async () => {
+    setTransactionPageLoading(true)
+    setTransactionPageError('')
+
+    try {
+      const response = await apiFetch(
+        `/api/transactions/paged?page=${transactionPage}&size=${transactionPageSize}`
+      )
+
+      const responseText = await response.text()
+      let result = {}
+      try {
+        result = responseText ? JSON.parse(responseText) : {}
+      } catch {
+        result = { message: responseText }
+      }
+
+      if (!response.ok) {
+        throw new Error(
+          result.message || result.error || 'Could not load transactions.'
+        )
+      }
+
+      setTransactionPageData({
+        content: Array.isArray(result.content) ? result.content : [],
+        page: Number(result.page ?? transactionPage),
+        size: Number(result.size ?? transactionPageSize),
+        totalElements: Number(result.totalElements ?? 0),
+        totalPages: Number(result.totalPages ?? 0),
+        first: Boolean(result.first),
+        last: Boolean(result.last),
+      })
+    } catch (err) {
+      setTransactionPageError(
+        err.message || 'Could not load transaction records.'
+      )
+      setTransactionPageData((current) => ({ ...current, content: [] }))
+    } finally {
+      setTransactionPageLoading(false)
+    }
+  }, [transactionPage, transactionPageSize])
+
+  useEffect(() => {
+    if (activePage === 'Transactions') {
+      loadTransactionPage()
+    }
+  }, [activePage, loadTransactionPage])
+
+  function handleTransactionPageSizeChange(event) {
+    setTransactionPageSize(Number(event.target.value))
+    setTransactionPage(0)
+  }
 
   // Register a new customer and refresh the customer list.
   async function handleAddCustomer(customerData) {
@@ -613,12 +710,27 @@ function AdminDashboard({ user, onLogout }) {
             onAddAccount={handleAddAccount}
           />
 
+        ) : activePage === 'Transactions' ? (
+          <TransactionsPage
+            data={transactionPageData}
+            loading={transactionPageLoading}
+            error={transactionPageError}
+            page={transactionPage}
+            pageSize={transactionPageSize}
+            onPageChange={setTransactionPage}
+            onPageSizeChange={handleTransactionPageSizeChange}
+            onRefresh={loadTransactionPage}
+          />
+
         ) : activePage === 'Reports' ? (
           <ReportsPage
             accounts={accounts}
             customers={customers}
             transactions={transactions}
           />
+
+        ) : activePage === 'Performance Metrics' ? (
+          <PerformanceReport />
 
         ) : (
           <section className="panel page-placeholder">
@@ -631,6 +743,173 @@ function AdminDashboard({ user, onLogout }) {
         )}
       </main>
     </div>
+  )
+}
+
+// Admin transaction list backed by the server-side pagination endpoint.
+function TransactionsPage({
+  data,
+  loading,
+  error,
+  page,
+  pageSize,
+  onPageChange,
+  onPageSizeChange,
+  onRefresh,
+}) {
+  const rows = Array.isArray(data?.content) ? data.content : []
+  const totalElements = Number(data?.totalElements || 0)
+  const totalPages = Number(data?.totalPages || 0)
+  const first = Boolean(data?.first)
+  const last = Boolean(data?.last)
+
+  function valueOf(transaction, ...keys) {
+    return getField(transaction, ...keys)
+  }
+
+  function formatDate(value) {
+    if (!value) return '—'
+    const date = new Date(value)
+    return Number.isNaN(date.getTime())
+      ? String(value)
+      : date.toLocaleString('en-IN', {
+          day: '2-digit', month: 'short', year: 'numeric',
+          hour: '2-digit', minute: '2-digit',
+        })
+  }
+
+  function formatMoney(value) {
+    const amount = Number(value)
+    if (!Number.isFinite(amount)) return '—'
+    return `₹${amount.toLocaleString('en-IN', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`
+  }
+
+  return (
+    <section className="transactions-page">
+      <div className="transactions-page-intro">
+        <div>
+          <h2>Transaction Management</h2>
+          <p>Browse transaction records using server-side pagination.</p>
+        </div>
+        <button
+          type="button"
+          className="view-button"
+          onClick={onRefresh}
+          disabled={loading}
+        >
+          {loading ? 'Refreshing...' : '↻ Refresh'}
+        </button>
+      </div>
+
+      <div className="transaction-summary-grid">
+        <div className="transaction-summary-card">
+          <span>Total transactions</span>
+          <strong>{totalElements.toLocaleString('en-IN')}</strong>
+        </div>
+        <div className="transaction-summary-card">
+          <span>Current page</span>
+          <strong>{totalPages === 0 ? '0' : `${page + 1} / ${totalPages}`}</strong>
+        </div>
+        <div className="transaction-summary-card">
+          <span>Rows per page</span>
+          <strong>{pageSize}</strong>
+        </div>
+      </div>
+
+      <div className="panel transactions-table-panel">
+        <div className="panel-heading transactions-toolbar">
+          <div>
+            <h3>All Transactions</h3>
+            <p>
+              {loading
+                ? 'Loading transaction records...'
+                : `Showing ${rows.length} of ${totalElements.toLocaleString('en-IN')} records`}
+            </p>
+          </div>
+          <label className="page-size-control">
+            <span>Rows per page</span>
+            <select value={pageSize} onChange={onPageSizeChange} disabled={loading}>
+              <option value="10">10</option>
+              <option value="20">20</option>
+              <option value="50">50</option>
+            </select>
+          </label>
+        </div>
+
+        {error && <div className="transaction-page-error" role="alert">{error}</div>}
+
+        <div className="table-wrapper">
+          <table className="transactions-data-table">
+            <thead>
+              <tr>
+                <th>Transaction ID</th>
+                <th>From Account</th>
+                <th>To Account</th>
+                <th>Type</th>
+                <th>Amount</th>
+                <th>Status</th>
+                <th>Date &amp; Time</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading && (
+                <tr><td colSpan="7" className="transactions-empty">Loading transactions...</td></tr>
+              )}
+              {!loading && !error && rows.length === 0 && (
+                <tr><td colSpan="7" className="transactions-empty">No transactions found.</td></tr>
+              )}
+              {!loading && rows.map((transaction, index) => {
+                const id = valueOf(transaction, 'transactionId', 'transaction_id')
+                const status = String(valueOf(transaction, 'status', 'outcome') || 'UNKNOWN').toUpperCase()
+                const statusClass = status === 'SUCCESS' ? 'success' :
+                  (status === 'FAILED' || status === 'REJECTED') ? 'failed' : 'pending'
+                return (
+                  <tr key={id ?? `${page}-${index}`}>
+                    <td className="transaction-id">{id ?? '—'}</td>
+                    <td>{valueOf(transaction, 'fromAccountId', 'from_account_id') ?? '—'}</td>
+                    <td>{valueOf(transaction, 'toAccountId', 'to_account_id') ?? '—'}</td>
+                    <td>{String(valueOf(transaction, 'transactionType', 'transaction_type') || '—').replaceAll('_', ' ')}</td>
+                    <td className="amount">{formatMoney(valueOf(transaction, 'amount'))}</td>
+                    <td><span className={`status ${statusClass}`}>{status}</span></td>
+                    <td>{formatDate(valueOf(transaction, 'createdAt', 'created_at'))}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="transaction-pagination">
+          <span className="pagination-caption">
+            {totalElements === 0
+              ? 'No records to display'
+              : `Page ${page + 1} of ${totalPages} · ${totalElements.toLocaleString('en-IN')} total records`}
+          </span>
+          <div className="pagination-actions">
+            <button
+              type="button"
+              className="pagination-button"
+              onClick={() => onPageChange(Math.max(0, page - 1))}
+              disabled={loading || first || page <= 0}
+            >
+              ← Previous
+            </button>
+            <span className="pagination-current">{totalPages === 0 ? 0 : page + 1}</span>
+            <button
+              type="button"
+              className="pagination-button primary"
+              onClick={() => onPageChange(page + 1)}
+              disabled={loading || last || page + 1 >= totalPages}
+            >
+              Next →
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
   )
 }
 
@@ -668,6 +947,14 @@ function SystemStatus({ online, title, description }) {
 // Customer management page with registration form.
 function CustomersPage({ customers, loading, onAddCustomer }) {
   const [showForm, setShowForm] = useState(false)
+  const [customerPage, setCustomerPage] = useState(0)
+  const customerPageSize = 10
+  const customerPageCount = Math.max(1, Math.ceil(customers.length / customerPageSize))
+  const safeCustomerPage = Math.min(customerPage, customerPageCount - 1)
+  const paginatedCustomers = customers.slice(
+    safeCustomerPage * customerPageSize,
+    (safeCustomerPage + 1) * customerPageSize
+  )
   const [fullName, setFullName] = useState('')
   const [email, setEmail] = useState('')
   const [phone, setPhone] = useState('')
@@ -881,6 +1168,7 @@ function CustomersPage({ customers, loading, onAddCustomer }) {
         ) : customers.length === 0 ? (
           <p>No customers found.</p>
         ) : (
+          <>
           <div className="table-wrapper">
             <table>
               <thead>
@@ -893,7 +1181,7 @@ function CustomersPage({ customers, loading, onAddCustomer }) {
               </thead>
 
               <tbody>
-                {customers.map((customer, index) => (
+                {paginatedCustomers.map((customer, index) => (
                   <tr
                     key={
                       getField(customer, 'customerId', 'customer_id') ??
@@ -931,6 +1219,14 @@ function CustomersPage({ customers, loading, onAddCustomer }) {
               </tbody>
             </table>
           </div>
+          <TablePagination
+            page={safeCustomerPage}
+            pageSize={customerPageSize}
+            totalItems={customers.length}
+            itemLabel="customers"
+            onPageChange={setCustomerPage}
+          />
+          </>
         )}
       </div>
     </section>
@@ -940,6 +1236,14 @@ function CustomersPage({ customers, loading, onAddCustomer }) {
 // Account management page with account creation and account listing.
 function AccountsPage({ accounts, customers, loading, onAddAccount }) {
   const [showForm, setShowForm] = useState(false)
+  const [accountPage, setAccountPage] = useState(0)
+  const accountPageSize = 10
+  const accountPageCount = Math.max(1, Math.ceil(accounts.length / accountPageSize))
+  const safeAccountPage = Math.min(accountPage, accountPageCount - 1)
+  const paginatedAccounts = accounts.slice(
+    safeAccountPage * accountPageSize,
+    (safeAccountPage + 1) * accountPageSize
+  )
   const [customerId, setCustomerId] = useState('')
   const [accountType, setAccountType] = useState('SAVINGS')
   const [openingBalance, setOpeningBalance] = useState('0')
@@ -1121,6 +1425,7 @@ function AccountsPage({ accounts, customers, loading, onAddAccount }) {
         ) : accounts.length === 0 ? (
           <p>No accounts found.</p>
         ) : (
+          <>
           <div className="table-wrapper">
             <table>
               <thead>
@@ -1134,7 +1439,7 @@ function AccountsPage({ accounts, customers, loading, onAddAccount }) {
               </thead>
 
               <tbody>
-                {accounts.map((account, index) => {
+                {paginatedAccounts.map((account, index) => {
                   const id = getField(account, 'accountId', 'account_id')
                   const linkedCustomerId = getField(
                     account,
@@ -1161,6 +1466,14 @@ function AccountsPage({ accounts, customers, loading, onAddAccount }) {
               </tbody>
             </table>
           </div>
+          <TablePagination
+            page={safeAccountPage}
+            pageSize={accountPageSize}
+            totalItems={accounts.length}
+            itemLabel="accounts"
+            onPageChange={setAccountPage}
+          />
+          </>
         )}
       </div>
     </section>
@@ -1169,7 +1482,10 @@ function AccountsPage({ accounts, customers, loading, onAddAccount }) {
 
 // Banking reports: account activity plus the existing load-test report.
 function ReportsPage({ accounts, customers, transactions }) {
+  const [selectedReport, setSelectedReport] = useState('')
   const [selectedCustomerId, setSelectedCustomerId] = useState('')
+  const [historyPage, setHistoryPage] = useState(0)
+  const historyPageSize = 10
   const accountActivity = new Map()
 
   accounts.forEach((account) => {
@@ -1346,6 +1662,37 @@ function ReportsPage({ accounts, customers, transactions }) {
     (a, b) => b.dayKey.localeCompare(a.dayKey) || a.type.localeCompare(b.type)
   )
 
+  // Compact overview metrics shown only on the Reports landing page.
+  const successfulTransactions = transactions.filter((transaction) =>
+    String(getField(transaction, 'status', 'outcome') || '').toUpperCase() === 'SUCCESS'
+  )
+  const failedTransactions = transactions.filter((transaction) =>
+    String(getField(transaction, 'status', 'outcome') || '').toUpperCase() === 'FAILED'
+  )
+  const successfulAmountTotal = successfulTransactions.reduce(
+    (total, transaction) => total + Number(getField(transaction, 'amount') || 0),
+    0
+  )
+  const recentTransactions = [...transactions]
+    .sort((a, b) => {
+      const aTime = new Date(getField(a, 'createdAt', 'created_at', 'attemptedAt', 'attempted_at') || 0).getTime()
+      const bTime = new Date(getField(b, 'createdAt', 'created_at', 'attemptedAt', 'attempted_at') || 0).getTime()
+      return bTime - aTime
+    })
+    .slice(0, 5)
+
+  const dailyOverviewMap = new Map()
+  dailyTransactionGroups.forEach((group) => {
+    const current = dailyOverviewMap.get(group.dayKey) || { dayKey: group.dayKey, count: 0, amount: 0 }
+    current.count += group.count
+    current.amount += group.totalAmount
+    dailyOverviewMap.set(group.dayKey, current)
+  })
+  const dailyOverview = [...dailyOverviewMap.values()]
+    .sort((a, b) => a.dayKey.localeCompare(b.dayKey))
+    .slice(-7)
+  const maxDailyCount = Math.max(1, ...dailyOverview.map((day) => day.count))
+
   function formatReportDate(value) {
     if (!value) return '—'
     const date = new Date(value)
@@ -1363,13 +1710,24 @@ function ReportsPage({ accounts, customers, transactions }) {
     <section className="page-placeholder">
       <div className="welcome-section">
         <div>
-          <h2>Banking Reports</h2>
-          <p>Account activity and system performance</p>
+          <h2>{selectedReport ? ({
+            'report-top-accounts': 'Top 10 Accounts',
+            'report-failed': 'Failed Transactions',
+            'report-daily': 'Daily Transactions',
+            'report-customer-history': 'Customer History',
+          }[selectedReport]) : 'Banking Reports'}</h2>
+          <p>{selectedReport ? 'Detailed report view' : 'Choose a report to view its details'}</p>
         </div>
-        <span className="date-label">Live database data</span>
+        {selectedReport ? (
+          <button type="button" className="view-button" onClick={() => setSelectedReport('')}>
+            ← Back to Reports
+          </button>
+        ) : (
+          <span className="date-label">Live database data</span>
+        )}
       </div>
 
-      <div className="report-card-grid" style={{
+      {!selectedReport && <div className="report-card-grid" style={{
         display: 'grid',
         gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
         gap: '16px',
@@ -1400,18 +1758,16 @@ function ReportsPage({ accounts, customers, transactions }) {
             description: 'Transactions associated with a customer',
             icon: '👤',
           },
-          {
-            id: 'report-performance',
-            title: 'Performance Report',
-            description: 'Saved benchmark and throughput results',
-            icon: '⚡',
-          },
         ].map((report) => (
-          <a
+          <button
+            type="button"
             key={report.id}
-            href={`#${report.id}`}
+            onClick={() => { setSelectedReport(report.id); setHistoryPage(0) }}
             style={{
               display: 'block',
+              width: '100%',
+              textAlign: 'left',
+              cursor: 'pointer',
               minHeight: '132px',
               padding: '18px',
               background: '#ffffff',
@@ -1425,10 +1781,97 @@ function ReportsPage({ accounts, customers, transactions }) {
             <div style={{ fontSize: '24px', marginBottom: '10px' }}>{report.icon}</div>
             <h3 style={{ margin: '0 0 7px', fontSize: '15px' }}>{report.title}</h3>
             <p style={{ margin: 0, fontSize: '12px', color: '#817a98' }}>{report.description}</p>
-          </a>
+          </button>
         ))}
-      </div>
+      </div>}
 
+      {!selectedReport && (
+        <>
+          <div style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
+            gap: '16px',
+            marginBottom: '20px',
+          }}>
+            {[
+              { label: 'Total Transactions', value: transactions.length.toLocaleString('en-IN'), note: 'All recorded transaction records', icon: '⇄' },
+              { label: 'Successful', value: successfulTransactions.length.toLocaleString('en-IN'), note: 'Completed transactions', icon: '✓' },
+              { label: 'Failed', value: failedTransactions.length.toLocaleString('en-IN'), note: 'Technical failures recorded', icon: '⚠' },
+              { label: 'Successful Amount', value: formatReportAmount(successfulAmountTotal), note: 'Total successful transaction value', icon: '₹' },
+            ].map((metric) => (
+              <div key={metric.label} className="panel" style={{ padding: '18px', margin: 0, minHeight: '112px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+                  <span style={{ color: '#817a98', fontSize: '13px' }}>{metric.label}</span>
+                  <span style={{ display: 'grid', placeItems: 'center', width: '34px', height: '34px', borderRadius: '10px', background: '#f1eef9', color: '#5b5089', fontWeight: 700 }}>{metric.icon}</span>
+                </div>
+                <div style={{ marginTop: '10px', fontSize: '23px', lineHeight: 1.2, fontWeight: 700, color: '#302b43', overflowWrap: 'anywhere' }}>{metric.value}</div>
+                <div style={{ marginTop: '5px', color: '#8a849b', fontSize: '11px' }}>{metric.note}</div>
+              </div>
+            ))}
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '18px', alignItems: 'stretch' }}>
+            <div className="panel" style={{ margin: 0 }}>
+              <div className="panel-heading">
+                <div>
+                  <h3>Daily Transaction Activity</h3>
+                  <p>Successful transactions over the latest available days</p>
+                </div>
+                <span className="date-label">{dailyOverview.length} days</span>
+              </div>
+              {dailyOverview.length === 0 ? (
+                <p>No daily transaction activity is available yet.</p>
+              ) : (
+                <div style={{ display: 'flex', alignItems: 'end', gap: '12px', minHeight: '190px', padding: '14px 4px 2px' }}>
+                  {dailyOverview.map((day) => (
+                    <div key={day.dayKey} title={`${day.count} successful transactions · ${formatReportAmount(day.amount)}`} style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'end', gap: '8px', height: '180px' }}>
+                      <strong style={{ fontSize: '11px', color: '#5b5089' }}>{day.count.toLocaleString('en-IN')}</strong>
+                      <div style={{ width: 'min(34px, 75%)', height: `${Math.max(5, (day.count / maxDailyCount) * 125)}px`, minHeight: '5px', background: 'linear-gradient(180deg, #9184c5, #5b5089)', borderRadius: '7px 7px 2px 2px' }} />
+                      <span style={{ fontSize: '10px', color: '#817a98', whiteSpace: 'nowrap' }}>{new Date(`${day.dayKey}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="panel" style={{ margin: 0 }}>
+              <div className="panel-heading">
+                <div>
+                  <h3>Recent Transactions</h3>
+                  <p>Latest five recorded transactions</p>
+                </div>
+                <span className="date-label">{recentTransactions.length} records</span>
+              </div>
+              {recentTransactions.length === 0 ? (
+                <p>No transaction records are available yet.</p>
+              ) : (
+                <div className="table-wrapper">
+                  <table>
+                    <thead>
+                      <tr><th>ID</th><th>Type</th><th>Amount</th><th>Status</th></tr>
+                    </thead>
+                    <tbody>
+                      {recentTransactions.map((transaction, index) => {
+                        const status = String(getField(transaction, 'status', 'outcome') || 'UNKNOWN').toUpperCase()
+                        return (
+                          <tr key={getField(transaction, 'transactionId', 'transaction_id') ?? `${status}-${index}`}>
+                            <td>{getField(transaction, 'transactionId', 'transaction_id') ?? '—'}</td>
+                            <td>{getField(transaction, 'transactionType', 'transaction_type') || '—'}</td>
+                            <td className="amount">{getField(transaction, 'amount') == null ? '—' : formatReportAmount(getField(transaction, 'amount'))}</td>
+                            <td><span className={`status ${status.toLowerCase() === 'success' ? 'success' : status.toLowerCase() === 'rejected' ? 'rejected' : 'failed'}`}>{status}</span></td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
+      {selectedReport === 'report-top-accounts' && (
       <div className="panel" id="report-top-accounts">
         <div className="panel-heading">
           <div>
@@ -1481,7 +1924,9 @@ function ReportsPage({ accounts, customers, transactions }) {
           account; transfers contribute to both accounts.
         </p>
       </div>
+      )}
 
+      {selectedReport === 'report-failed' && (
       <div className="panel" id="report-failed" style={{ marginTop: '22px', scrollMarginTop: '24px' }}>
         <div className="panel-heading">
           <div>
@@ -1525,7 +1970,9 @@ function ReportsPage({ accounts, customers, transactions }) {
           Test-only records are labelled separately from production technical failures. Each distinct failure category is displayed separately, with the original message retained. Business-rule rejections are not counted as technical failures.
         </p>
       </div>
+      )}
 
+      {selectedReport === 'report-daily' && (
       <div className="panel" id="report-daily" style={{ marginTop: '22px', scrollMarginTop: '24px' }}>
         <div className="panel-heading">
           <div>
@@ -1565,7 +2012,9 @@ function ReportsPage({ accounts, customers, transactions }) {
           Failed and rejected attempts are excluded. Each successful transfer is counted once as a TRANSFER transaction.
         </p>
       </div>
+      )}
 
+      {selectedReport === 'report-customer-history' && (
       <div className="panel" id="report-customer-history" style={{ marginTop: '22px', scrollMarginTop: '24px' }}>
         <div className="panel-heading">
           <div>
@@ -1585,7 +2034,7 @@ function ReportsPage({ accounts, customers, transactions }) {
               <select
                 id="history-customer"
                 value={selectedCustomerId || String(getField(customers[0], 'customerId', 'customer_id') ?? '')}
-                onChange={(event) => setSelectedCustomerId(event.target.value)}
+                onChange={(event) => { setSelectedCustomerId(event.target.value); setHistoryPage(0) }}
                 style={{ width: '100%', maxWidth: '520px', padding: '11px 12px', border: '1px solid #ded8ed', borderRadius: '8px', background: 'white', color: 'inherit' }}
               >
                 {customers.map((customer) => {
@@ -1630,10 +2079,14 @@ function ReportsPage({ accounts, customers, transactions }) {
                   return bTime - aTime
                 })
 
+              const totalHistoryPages = Math.max(1, Math.ceil(customerHistory.length / historyPageSize))
+              const safeHistoryPage = Math.min(historyPage, totalHistoryPages - 1)
+              const pagedCustomerHistory = customerHistory.slice(safeHistoryPage * historyPageSize, (safeHistoryPage + 1) * historyPageSize)
+
               return (
                 <>
                   <div className="panel-subtitle" style={{ marginBottom: '12px' }}>
-                    {customerAccounts.length} account(s) · {customerHistory.length} matching transaction record(s)
+                    {customerAccounts.length} account(s) · {customerHistory.length} matching transaction record(s) · Page {safeHistoryPage + 1} of {totalHistoryPages}
                   </div>
                   {customerAccounts.length === 0 ? (
                     <p>This customer has no accounts yet.</p>
@@ -1653,7 +2106,7 @@ function ReportsPage({ accounts, customers, transactions }) {
                           </tr>
                         </thead>
                         <tbody>
-                          {customerHistory.map((transaction, index) => {
+                          {pagedCustomerHistory.map((transaction, index) => {
                             const fromId = getField(transaction, 'fromAccountId', 'from_account_id')
                             const toId = getField(transaction, 'toAccountId', 'to_account_id')
                             const accountId = getField(transaction, 'accountId', 'account_id')
@@ -1683,6 +2136,15 @@ function ReportsPage({ accounts, customers, transactions }) {
                       </table>
                     </div>
                   )}
+                  {customerHistory.length > historyPageSize && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginTop: '14px' }}>
+                      <span className="panel-subtitle">Showing {safeHistoryPage * historyPageSize + 1}–{Math.min((safeHistoryPage + 1) * historyPageSize, customerHistory.length)} of {customerHistory.length}</span>
+                      <div style={{ display: 'flex', gap: '8px' }}>
+                        <button type="button" className="view-button" disabled={safeHistoryPage === 0} onClick={() => setHistoryPage((page) => Math.max(0, page - 1))}>Previous</button>
+                        <button type="button" className="view-button" disabled={safeHistoryPage >= totalHistoryPages - 1} onClick={() => setHistoryPage((page) => Math.min(totalHistoryPages - 1, page + 1))}>Next</button>
+                      </div>
+                    </div>
+                  )}
                   <p className="panel-subtitle" style={{ marginTop: '14px' }}>
                     History is matched using account IDs. Failed or rejected attempts that were saved without an account ID cannot be assigned to a specific customer and are therefore not shown here.
                   </p>
@@ -1692,8 +2154,8 @@ function ReportsPage({ accounts, customers, transactions }) {
           </>
         )}
       </div>
+      )}
 
-      <PerformanceReport />
     </section>
   )
 }
@@ -1704,14 +2166,23 @@ function PerformanceReport() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [lastRefreshedAt, setLastRefreshedAt] = useState(null)
+  const [startDate, setStartDate] = useState('')
+  const [endDate, setEndDate] = useState('')
 
-  // Reload saved results without refreshing the entire application.
+  // Reload saved results for the selected date range without refreshing the app.
   const loadPerformanceResults = useCallback(async () => {
     setLoading(true)
     setError('')
 
     try {
-      const response = await apiFetch('/api/performance/results')
+      const params = new URLSearchParams()
+      if (startDate) params.set('startDate', startDate)
+      if (endDate) params.set('endDate', endDate)
+      const queryString = params.toString()
+      const endpoint = queryString
+        ? `/api/performance/results?${queryString}`
+        : '/api/performance/results'
+      const response = await apiFetch(endpoint)
 
       if (!response.ok) {
         throw new Error('Could not load performance results.')
@@ -1730,7 +2201,7 @@ function PerformanceReport() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [startDate, endDate])
 
   useEffect(() => {
     loadPerformanceResults()
@@ -1821,6 +2292,48 @@ function PerformanceReport() {
         >
           {loading ? 'Refreshing...' : '↻ Refresh Results'}
         </button>
+      </div>
+
+      <div className="panel" style={{ marginBottom: '22px' }}>
+        <div className="panel-heading">
+          <div>
+            <h3>Filter by Execution Date</h3>
+            <p>Choose a date range to update all performance metrics and charts.</p>
+          </div>
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'end', gap: '14px' }}>
+          <label style={{ display: 'grid', gap: '6px' }}>
+            <span>From date</span>
+            <input
+              type="date"
+              value={startDate}
+              max={endDate || undefined}
+              onChange={(event) => setStartDate(event.target.value)}
+            />
+          </label>
+          <label style={{ display: 'grid', gap: '6px' }}>
+            <span>To date</span>
+            <input
+              type="date"
+              value={endDate}
+              min={startDate || undefined}
+              onChange={(event) => setEndDate(event.target.value)}
+            />
+          </label>
+          <button
+            type="button"
+            className="view-button"
+            onClick={() => { setStartDate(''); setEndDate('') }}
+            disabled={!startDate && !endDate}
+          >
+            Clear dates
+          </button>
+        </div>
+        <p className="panel-subtitle" style={{ marginTop: '10px' }}>
+          {startDate || endDate
+            ? `Showing benchmark runs ${startDate ? `from ${startDate}` : 'up to the selected end date'}${endDate ? ` through ${endDate}` : ''}.`
+            : 'Showing all saved benchmark runs.'}
+        </p>
       </div>
 
       {error && (

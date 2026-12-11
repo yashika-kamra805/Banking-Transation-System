@@ -1,110 +1,179 @@
-# Finora – Banking Transaction Processing System: Performance Benchmark Report
+# Finora – Performance Benchmark Report
 
-## 1. Objective
+## 1. Purpose
 
-Evaluate transaction-processing throughput under different worker-thread concurrency levels using the project's `PerformanceTestRunner`.
+This report documents the current benchmark configuration implemented in `PerformanceTestRunner` and the date-filter behavior implemented by `PerformanceReportController` and the Admin Dashboard.
 
-## 2. Test Configuration
+No new benchmark was executed while preparing this documentation. Measured durations and throughput must be read from the rows stored in `banking_performance_db.performance_benchmark_results`.
 
-| Parameter | Configuration |
+## 2. Current Benchmark Configuration
+
+| Parameter | Current implementation |
 |---|---|
 | Language | Java 21 |
 | Framework | Spring Boot 3.5.6 |
 | Database | MySQL 8 |
-| Connection pool | HikariCP |
-| Configured pool size in report | Maximum 25; minimum idle 5 (recorded test configuration) |
-| Transactions per worker configuration | 50,000 |
 | Worker configurations | 1, 5, 10, 20 |
-| Transaction type | Deposit |
-| Amount per transaction | ₹1.00 |
-| Benchmark accounts | Four dedicated active accounts from `database/seed-data.sql` |
-| Main transaction database | `banking_db` |
+| Attempts per configuration | 50,000 |
+| Transaction service | `TransactionService.deposit(...)` |
+| Successful request amount | ₹1.00 |
+| Intentional rejection amount | ₹0.00 |
+| Intentional rejection frequency | Every 50th attempt |
+| Benchmark accounts | Four dedicated active accounts |
 | Results database | `banking_performance_db` |
+| Results table | `performance_benchmark_results` |
+| Performance API port | 8082 |
 
-The runner is a Spring-managed service enabled with the `performance` profile. It resolves the four dedicated benchmark account IDs from their account numbers before submitting any benchmark work. It then executes the four worker configurations sequentially. Each task calls the application's `TransactionService.deposit(...)` method with a generated idempotency key.
+The runner processes each worker configuration sequentially. For every configuration it creates 50,000 requests. Every 50th request uses a zero amount, which is intentionally invalid because transaction amounts must be positive.
 
-## 3. Previously Recorded Benchmark Results
+For a configuration where all expected outcomes occur and no unexpected errors happen:
 
-| Workers | Total Transactions | Successful | Failed | Execution Time (seconds) | TPS |
-|---:|---:|---:|---:|---:|---:|
-| 1 | 50,000 | 50,000 | 0 | 352.9441 | 141.67 |
-| 5 | 50,000 | 50,000 | 0 | 106.6242 | 468.94 |
-| 10 | 50,000 | 50,000 | 0 | 107.0408 | 467.11 |
-| 20 | 50,000 | 50,000 | 0 | 112.1569 | 445.80 |
+- Total attempts: 50,000.
+- Planned successful deposits: 49,000.
+- Planned intentionally rejected requests: 1,000.
 
-TPS is calculated as:
+These are expected counts derived from the source configuration, not measured results. Unexpected failures can change the actual counts.
+
+## 3. Benchmark Accounts
+
+The runner expects these four active account numbers. The same values are inserted by `database/seed-data.sql`.
+
+| Account number |
+|---|
+| `4379813737220732` |
+| `0723493934696148` |
+| `1334454358546168` |
+| `1157481907002006` |
+
+The runner verifies that all four accounts exist and are active before submitting benchmark transactions. If the expected accounts are not found, it stops before starting the benchmark work.
+
+## 4. Metrics Saved
+
+One summary row is saved for each worker configuration.
+
+| Column | Meaning |
+|---|---|
+| `benchmark_name` | Name identifying the benchmark run. |
+| `worker_count` | Number of worker threads used. |
+| `total_transactions` | Total attempts submitted for that configuration. |
+| `success_count` | Successful deposit operations. |
+| `failed_count` | Rejected or failed attempts. |
+| `duration_seconds` | Measured elapsed execution time in seconds. |
+| `throughput_tps` | Successful transactions per second. |
+| `created_at` | Timestamp when the result row was saved. |
+
+The runner calculates throughput as:
 
 \[
-\text{TPS} = \frac{\text{Successful transactions}}{\text{Execution time in seconds}}
+\text{Successful TPS} = \frac{\text{success count}}{\text{duration in seconds}}
 \]
 
-These are the previously recorded results included in the project documentation. No new benchmark was executed while preparing this report.
+Do not substitute the expected count of 49,000 for the actual `success_count`. Use the stored row values when reporting measured performance.
 
-## 4. Overall Results
+## 5. Performance Results API
 
-- Total transaction attempts represented across the four configurations: 200,000.
-- Successful transactions reported: 200,000.
-- Failed transactions reported: 0.
-- Reported success rate: 100%.
-- Highest recorded throughput: approximately 468.94 TPS.
-- Best recorded worker configuration: 5 workers.
+The optional `performance` Spring profile exposes:
 
-## 5. Analysis
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/performance/results` | Read saved benchmark rows. |
+| POST | `/api/performance/run` | Start a benchmark asynchronously. |
+| GET | `/api/performance/status` | Read the current process status. |
 
-The single-worker configuration recorded approximately 141.67 TPS. Increasing concurrency to five workers improved measured throughput to approximately 468.94 TPS. The ten-worker configuration was similar at approximately 467.11 TPS. The twenty-worker configuration recorded approximately 445.80 TPS.
+The API runs on port `8082` when the `performance` profile is active.
 
-For this recorded workload and environment, five workers provided the highest measured throughput. Adding more worker threads did not improve throughput. This observation does not identify a definitive bottleneck. More detailed profiling of SQL execution time, row-lock wait time, connection-pool utilization, CPU use, and thread scheduling would be needed to isolate the limiting factor.
+### Date filtering
 
-## 6. Database Impact and Verification
+`GET /api/performance/results` supports two optional query parameters:
 
-**Important:** The two databases have different purposes:
+```http
+GET /api/performance/results?startDate=2026-12-01&endDate=2026-12-11
+```
 
-- `banking_performance_db` stores rows in `performance_benchmark_results` (the summary metrics).
-- `banking_db` receives the actual deposit operations through the normal `TransactionService` and stores the resulting account balances and transaction records.
+| Parameter | Behavior |
+|---|---|
+| `startDate` | Inclusive lower date bound, converted to midnight at the start of that date. |
+| `endDate` | Inclusive upper date bound. The backend converts it to midnight on the following day and uses an exclusive comparison. |
+| Both omitted | Returns all saved benchmark rows. |
+| Start after end | Returns HTTP 400 Bad Request. |
 
-The four dedicated benchmark accounts were checked after the recorded tests. The report's prior verification notes state that each account started at ₹100,000 and reached ₹150,100, including preliminary trials. Those balances include preliminary activity and must not be interpreted as the effect of only one 50,000-transaction configuration.
+The controller builds only the SQL predicates required by the supplied dates and orders the results by `created_at DESC, worker_count ASC`. The `created_at` index in `schema.sql` supports date-range filtering.
 
-The benchmark runner uses the account numbers in `database/seed-data.sql`:
+Examples:
 
-- `9100000000000001`
-- `9100000000000002`
-- `9100000000000003`
-- `9100000000000004`
+```http
+GET /api/performance/results
+GET /api/performance/results?startDate=2026-12-01
+GET /api/performance/results?endDate=2026-12-11
+GET /api/performance/results?startDate=2026-12-01&endDate=2026-12-11
+```
 
-## 7. Safety and Repeatability Notes
+The Admin Dashboard's Performance Metrics page provides From date, To date, and Clear dates controls. It sends the selected range to the API and refreshes the displayed result set, summary metrics, and charts.
 
-- Run benchmarks only against a disposable/local test database with the dedicated benchmark accounts.
-- The runner performs real deposit operations and changes account balances in `banking_db`.
-- Do not run it against production or important customer balances.
-- The performance profile uses port `8082` in `application-performance.properties`.
-- `GET /api/performance/results` reads previously saved result rows.
-- `GET /api/performance/status` reads the in-memory status of the currently running application process.
-- `POST /api/performance/run` starts the benchmark asynchronously. Do not call this endpoint merely to view existing results.
-- The report documents historical results and does not require a new benchmark execution.
+## 6. Running the Performance Profile
 
-## 8. SQL EXPLAIN Analysis
+On Windows:
 
-The following observations are retained from the earlier project report. Full plan output and query text should be captured alongside the SQL in `database/performance-queries.sql` if formal evidence is required.
+```cmd
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=performance"
+```
 
-### 8.1 Top 10 Accounts by Transaction Volume
+With Maven installed:
 
-Indexes noted in the reviewed plan:
+```bash
+mvn spring-boot:run -Dspring-boot.run.profiles=performance
+```
 
-- `customers.PRIMARY` on `customer_id`.
-- `accounts.fk_account_customer` on `customer_id`.
-- `transactions.fk_transaction_from` on `from_account_id`.
-- `transactions.fk_transaction_to` on `to_account_id`.
+The main banking backend is normally run on port `8080`; the performance profile uses port `8082`. The frontend Vite proxy routes `/api/performance` to the performance backend.
 
-The customer lookup used `const` access through the primary key, and the account lookup used `ref` access through the customer index. The transactions lookup used `ALL` access (a table scan) and MySQL reported range checking for each record. The source/destination `OR` join condition can make index selection more complex. The earlier report did not add another index because the reviewed dataset was small.
+Use the GET results endpoint to view saved data. Do not call the POST run endpoint just to refresh or view existing results.
 
-### 8.2 Daily Transaction Amount by Type
+## 7. Database Impact and Safety
 
-The reviewed plan used `ALL` access on the transaction table, estimated 19 rows, and used a temporary table and filesort for grouping and ordering. No additional index was introduced based on the small reviewed dataset.
+The benchmark's deposit requests go through the normal `TransactionService` and update account balances and transaction records in `banking_db`. Only the benchmark summary rows are stored in `banking_performance_db`.
 
-### 8.3 Complete Transaction History for a Customer
+**Run the benchmark only against an isolated local/test database. Do not run it against production or real customer balances.** The runner performs real database writes; it is not a read-only simulation.
 
-The reviewed plan used range access through the `from_account_id` and `to_account_id` indexes. The source branch estimated 9 rows and the destination branch 14 rows; the derived result estimated 23 rows. A temporary table and filesort were used for the aggregation and ordering.
+## 8. Reporting Results
+
+After a benchmark run, retrieve the saved rows:
+
+```sql
+USE banking_performance_db;
+
+SELECT
+    benchmark_name,
+    worker_count,
+    total_transactions,
+    success_count,
+    failed_count,
+    duration_seconds,
+    throughput_tps,
+    created_at
+FROM performance_benchmark_results
+ORDER BY created_at DESC, worker_count ASC;
+```
+
+For a selected date range, use the equivalent SQL predicate:
+
+```sql
+SELECT
+    benchmark_name,
+    worker_count,
+    total_transactions,
+    success_count,
+    failed_count,
+    duration_seconds,
+    throughput_tps,
+    created_at
+FROM performance_benchmark_results
+WHERE created_at >= '2026-12-01 00:00:00'
+  AND created_at <  '2026-12-12 00:00:00'
+ORDER BY created_at DESC, worker_count ASC;
+```
+
+Replace the sample dates with the actual reporting range. The exclusive next-day upper bound includes all timestamps on the selected end date.
 
 ## 9. Conclusion
 
-The recorded benchmark processed 50,000 deposits in each of four worker configurations, with no failures reported in those result rows. Five workers achieved the best recorded throughput at approximately 468.94 TPS. These values describe the tested local environment and deposit workload only; they are not a production capacity guarantee.
+The current implementation measures 50,000 deposit attempts for each of four worker configurations and intentionally rejects every 50th request by using a zero amount. The report UI can filter stored results by execution date. Actual throughput and execution-time conclusions must be based on measured rows in `performance_benchmark_results`; no historical figures are asserted in this report.

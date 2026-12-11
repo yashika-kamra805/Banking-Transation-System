@@ -102,6 +102,34 @@ public class TransactionRepository {
         return jdbcTemplate.query(sql, rowMapper);
     }
 
+    public List<Transaction> findAll(int page, int size) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.max(1, Math.min(size, 100));
+        long offset = (long) safePage * safeSize;
+        String sql = "SELECT * FROM transactions ORDER BY created_at DESC, transaction_id DESC LIMIT ? OFFSET ?";
+        return jdbcTemplate.query(sql, rowMapper, safeSize, offset);
+    }
+
+    public long countAll() {
+        Long count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM transactions", Long.class);
+        return count == null ? 0L : count;
+    }
+
+    public List<Transaction> findByAccountId(Long accountId, int page, int size) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.max(1, Math.min(size, 100));
+        long offset = (long) safePage * safeSize;
+        String sql = "SELECT * FROM transactions WHERE from_account_id = ? OR to_account_id = ? ORDER BY created_at DESC, transaction_id DESC LIMIT ? OFFSET ?";
+        return jdbcTemplate.query(sql, rowMapper, accountId, accountId, safeSize, offset);
+    }
+
+    public long countByAccountId(Long accountId) {
+        Long count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM transactions WHERE from_account_id = ? OR to_account_id = ?",
+                Long.class, accountId, accountId);
+        return count == null ? 0L : count;
+    }
+
 
     public List<Transaction> searchTransactions(
             String transactionType,

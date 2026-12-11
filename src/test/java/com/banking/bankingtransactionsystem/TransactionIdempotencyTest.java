@@ -1,5 +1,8 @@
 package com.banking.bankingtransactionsystem;
 
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.mail.javamail.JavaMailSender;
 import com.banking.bankingtransactionsystem.model.Transaction;
 import com.banking.bankingtransactionsystem.service.TransactionService;
 import org.junit.jupiter.api.Test;
@@ -15,6 +18,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest
 class TransactionIdempotencyTest {
+    @MockitoBean
+    private JavaMailSender javaMailSender;
 
     @Autowired
     private TransactionService transactionService;

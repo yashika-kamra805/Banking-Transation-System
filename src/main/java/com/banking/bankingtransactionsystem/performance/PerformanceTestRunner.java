@@ -1,3 +1,4 @@
+
 package com.banking.bankingtransactionsystem.performance;
 
 import com.banking.bankingtransactionsystem.service.TransactionService;
@@ -23,15 +24,25 @@ import java.util.concurrent.TimeUnit;
 public class PerformanceTestRunner {
 
     private static final int TOTAL_TRANSACTIONS = 50_000;
+
     private static final int[] WORKER_COUNTS = {1, 5, 10, 20};
 
-    // These account numbers are defined in database/seed-data.sql.
-    // Resolve generated account IDs at runtime instead of assuming IDs 5-8.
+    // 1 out of every 50 transactions will be intentionally rejected.
+    private static final int FAILURE_INTERVAL = 50;
+
+    private static final BigDecimal SUCCESS_AMOUNT =
+            new BigDecimal("1.00");
+
+    // TransactionService rejects amounts less than or equal to zero.
+    private static final BigDecimal INVALID_AMOUNT =
+            BigDecimal.ZERO;
+
+    // Dedicated benchmark accounts from seed-data.sql.
     private static final List<String> BENCHMARK_ACCOUNT_NUMBERS = List.of(
-            "9100000000000001",
-            "9100000000000002",
-            "9100000000000003",
-            "9100000000000004"
+            "4379813737220732",
+            "0723493934696148",
+            "1334454358546168",
+            "1157481907002006"
     );
 
     private final TransactionService transactionService;
@@ -51,16 +62,19 @@ public class PerformanceTestRunner {
 
     public void runBenchmarks() throws InterruptedException {
 
-        // Resolve the dedicated benchmark accounts before submitting any work.
         List<Long> benchmarkAccountIds = findBenchmarkAccountIds();
 
-        String runId = UUID.randomUUID().toString().substring(0, 8);
+        String runId = UUID.randomUUID()
+                .toString()
+                .substring(0, 8);
 
         System.out.println("======================================");
         System.out.println("Starting Banking Performance Benchmark");
         System.out.println("Run ID: " + runId);
         System.out.println("Total transactions per configuration: "
                 + TOTAL_TRANSACTIONS);
+        System.out.println("Expected rejected transactions: "
+                + (TOTAL_TRANSACTIONS / FAILURE_INTERVAL));
         System.out.println("Benchmark account IDs: " + benchmarkAccountIds);
         System.out.println("======================================");
 
@@ -75,7 +89,8 @@ public class PerformanceTestRunner {
 
         String placeholders = String.join(
                 ",",
-                Collections.nCopies(BENCHMARK_ACCOUNT_NUMBERS.size(), "?")
+                Collections.nCopies(
+                        BENCHMARK_ACCOUNT_NUMBERS.size(), "?")
         );
 
         String sql = """
@@ -97,9 +112,8 @@ public class PerformanceTestRunner {
                     "Expected " + BENCHMARK_ACCOUNT_NUMBERS.size()
                             + " active benchmark accounts, but found "
                             + accountIds.size()
-                            + ". Run database/seed-data.sql and verify that "
-                            + "the four benchmark account numbers exist and "
-                            + "are ACTIVE. No benchmark transactions were started."
+                            + ". Verify database/seed-data.sql. "
+                            + "No benchmark transactions were started."
             );
         }
 
@@ -132,34 +146,54 @@ public class PerformanceTestRunner {
                  start < TOTAL_TRANSACTIONS;
                  start += batchSize) {
 
-                int end = Math.min(start + batchSize, TOTAL_TRANSACTIONS);
+                int end = Math.min(
+                        start + batchSize,
+                        TOTAL_TRANSACTIONS
+                );
 
                 for (int i = start; i < end; i++) {
 
                     final int transactionNumber = i;
 
                     Callable<Boolean> task = () -> {
-                        try {
-                            long accountId = benchmarkAccountIds.get(
-                                    transactionNumber % benchmarkAccountIds.size()
-                            );
 
+                        long accountId = benchmarkAccountIds.get(
+                                transactionNumber % benchmarkAccountIds.size()
+                        );
+
+                        boolean shouldFail =
+                                (transactionNumber + 1) % FAILURE_INTERVAL == 0;
+
+                        BigDecimal amount = shouldFail
+                                ? INVALID_AMOUNT
+                                : SUCCESS_AMOUNT;
+
+                        String idempotencyKey =
+                                "PERF-" + workerCount + "-"
+                                        + runId + "-"
+                                        + transactionNumber;
+
+                        try {
                             transactionService.deposit(
                                     accountId,
-                                    new BigDecimal("1.00"),
-                                    "Performance benchmark deposit",
-                                    "PERF-" + workerCount + "-"
-                                            + runId + "-"
-                                            + transactionNumber
+                                    amount,
+                                    shouldFail
+                                            ? "Performance test - intentional invalid amount"
+                                            : "Performance benchmark deposit",
+                                    idempotencyKey
                             );
 
                             return true;
 
                         } catch (Exception exception) {
+
                             System.err.println(
-                                    "Transaction failed: "
+                                    "Benchmark transaction rejected. Number: "
+                                            + transactionNumber
+                                            + ", Reason: "
                                             + exception.getMessage()
                             );
+
                             return false;
                         }
                     };
@@ -169,21 +203,27 @@ public class PerformanceTestRunner {
             }
 
             for (Future<Boolean> future : futures) {
+
                 try {
                     if (future.get()) {
                         successCount++;
                     } else {
                         failedCount++;
                     }
+
                 } catch (ExecutionException exception) {
+
                     failedCount++;
+
                     System.err.println(
-                            "Benchmark task failed: " + exception.getCause()
+                            "Benchmark task failed: "
+                                    + exception.getCause()
                     );
                 }
             }
 
         } finally {
+
             executor.shutdown();
 
             if (!executor.awaitTermination(60, TimeUnit.SECONDS)) {
@@ -196,6 +236,7 @@ public class PerformanceTestRunner {
         double durationSeconds =
                 (endTime - startTime) / 1_000_000_000.0;
 
+        // Successful TPS: completed successful deposits per second.
         double throughput =
                 durationSeconds > 0
                         ? successCount / durationSeconds
@@ -203,11 +244,12 @@ public class PerformanceTestRunner {
 
         System.out.println("--------------------------------------");
         System.out.println("Workers: " + workerCount);
-        System.out.println("Total: " + TOTAL_TRANSACTIONS);
+        System.out.println("Total attempted: "
+                + TOTAL_TRANSACTIONS);
         System.out.println("Successful: " + successCount);
-        System.out.println("Failed: " + failedCount);
+        System.out.println("Failed/Rejected: " + failedCount);
         System.out.println("Duration: " + durationSeconds + " seconds");
-        System.out.println("Throughput: " + throughput + " TPS");
+        System.out.println("Successful TPS: " + throughput);
         System.out.println("--------------------------------------");
 
         saveBenchmarkResult(
@@ -254,7 +296,8 @@ public class PerformanceTestRunner {
         );
 
         System.out.println(
-                "Benchmark result saved for " + workerCount + " workers."
+                "Benchmark result saved for "
+                        + workerCount + " workers."
         );
     }
 }

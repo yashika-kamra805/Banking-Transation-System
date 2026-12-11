@@ -18,7 +18,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.util.Date;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -28,20 +28,30 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private static final Logger logger =
             LoggerFactory.getLogger(JwtAuthenticationFilter.class);
 
-    private final JwtService jwtService;
+    private static final String CHANGE_PASSWORD_PATH =
+            "/api/auth/change-password";
 
-    public JwtAuthenticationFilter(JwtService jwtService) {
+    private final JwtService jwtService;
+    private final AppUserRepository appUserRepository;
+
+    public JwtAuthenticationFilter(
+            JwtService jwtService,
+            AppUserRepository appUserRepository) {
+
         this.jwtService = jwtService;
+        this.appUserRepository = appUserRepository;
     }
 
+    // Skip JWT validation for public endpoints
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
 
         String path = request.getServletPath();
 
-        return ("/api/auth/login".equals(path)
-                && "POST".equalsIgnoreCase(request.getMethod()))
-                || path.equals("/api/health")
+        return ("POST".equalsIgnoreCase(request.getMethod())
+                && "/api/auth/login".equals(path))
+
+                || "/api/health".equals(path)
                 || path.startsWith("/api/health/");
     }
 
@@ -61,95 +71,146 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         boolean bearerPresent =
                 header != null && header.startsWith("Bearer ");
 
-        logger.info("BEARER TOKEN PRESENT: {}", bearerPresent);
+        if (!bearerPresent) {
+            filterChain.doFilter(request, response);
+            return;
+        }
 
-        if (bearerPresent) {
+        String token = header.substring(7).trim();
 
-            String token = header.substring(7).trim();
+        try {
 
-            try {
-                if (token.isEmpty()) {
-                    throw new IllegalArgumentException("Empty Bearer token");
-                }
-
-                // Parse JWT and verify its signature
-                Claims claims = jwtService.extractClaims(token);
-
-                // Validate expiration explicitly
-                Date expiration = claims.getExpiration();
-
-                if (expiration == null || !expiration.after(new Date())) {
-                    throw new IllegalArgumentException(
-                            "JWT is expired or has no expiration claim");
-                }
-
-                String username = claims.getSubject();
-                String role = claims.get("role", String.class);
-
-                logger.info("JWT VALID: username={}, role={}",
-                        username, role);
-
-                if (username == null || username.isBlank()
-                        || role == null || role.isBlank()) {
-
-                    throw new IllegalArgumentException(
-                            "JWT username or role claim is missing");
-                }
-
-                // Normalize role
-                role = role.trim().toUpperCase(Locale.ROOT);
-
-                if (role.startsWith("ROLE_")) {
-                    role = role.substring(5);
-                }
-
-                String authority = "ROLE_" + role;
-
-                // Set authentication only if not already authenticated
-                if (SecurityContextHolder.getContext()
-                        .getAuthentication() == null) {
-
-                    UsernamePasswordAuthenticationToken authentication =
-                            new UsernamePasswordAuthenticationToken(
-                                    username,
-                                    null,
-                                    List.of(
-                                            new SimpleGrantedAuthority(authority)
-                                    )
-                            );
-
-                    authentication.setDetails(
-                            new WebAuthenticationDetailsSource()
-                                    .buildDetails(request)
-                    );
-
-                    SecurityContextHolder.getContext()
-                            .setAuthentication(authentication);
-
-                    logger.info(
-                            "JWT AUTHENTICATED: username={}, authority={}",
-                            username,
-                            authority
-                    );
-                }
-
-            } catch (Exception exception) {
-
-                logger.warn(
-                        "JWT AUTHENTICATION FAILED: {} - {}",
-                        exception.getClass().getSimpleName(),
-                        exception.getMessage()
-                );
-
-                SecurityContextHolder.clearContext();
+            if (token.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "Empty Bearer token");
             }
 
-        } else {
-            logger.warn(
-                    "NO BEARER TOKEN: {} {}",
-                    request.getMethod(),
-                    request.getServletPath()
+            // Verify JWT signature and expiration
+            Claims claims = jwtService.extractClaims(token);
+
+            String username = claims.getSubject();
+
+            if (username == null || username.isBlank()) {
+                throw new IllegalArgumentException(
+                        "JWT username is missing");
+            }
+
+            // Load latest account information from database
+            AppUser user = appUserRepository
+                    .findByUsername(username)
+                    .orElseThrow(() ->
+                            new IllegalArgumentException(
+                                    "User account not found"));
+
+            // Check whether account is active
+            if (!user.isActive()) {
+
+                logger.warn("Inactive account attempted access");
+
+                SecurityContextHolder.clearContext();
+
+                response.sendError(
+                        HttpServletResponse.SC_FORBIDDEN,
+                        "Account is inactive"
+                );
+
+                return;
+            }
+
+            // Always use the database role, not the JWT role
+            String role = user.getRole()
+                    .trim()
+                    .toUpperCase(Locale.ROOT);
+
+            if (role.startsWith("ROLE_")) {
+                role = role.substring(5);
+            }
+
+            // First-login password restriction
+            boolean mustChangePassword =
+                    user.isMustChangePassword();
+
+            String path = request.getServletPath();
+
+            boolean isChangePasswordRequest =
+                    CHANGE_PASSWORD_PATH.equals(path)
+                            && "POST".equalsIgnoreCase(
+                            request.getMethod());
+
+            // Temporary-password customers cannot access
+            // normal banking APIs
+            if (mustChangePassword && !isChangePasswordRequest) {
+
+                logger.warn(
+                        "First-login password change required");
+
+                SecurityContextHolder.clearContext();
+
+                response.sendError(
+                        HttpServletResponse.SC_FORBIDDEN,
+                        "Please change your temporary password first"
+                );
+
+                return;
+            }
+
+            // Create authorities
+            List<SimpleGrantedAuthority> authorities =
+                    new ArrayList<>();
+
+            authorities.add(
+                    new SimpleGrantedAuthority("ROLE_" + role)
             );
+
+            if (mustChangePassword) {
+
+                authorities.add(
+                        new SimpleGrantedAuthority(
+                                "FIRST_LOGIN_REQUIRED")
+                );
+            }
+
+            // Set Spring Security authentication
+            if (SecurityContextHolder.getContext()
+                    .getAuthentication() == null) {
+
+                UsernamePasswordAuthenticationToken authentication =
+                        new UsernamePasswordAuthenticationToken(
+                                user.getUsername(),
+                                null,
+                                authorities
+                        );
+
+                authentication.setDetails(
+                        new WebAuthenticationDetailsSource()
+                                .buildDetails(request)
+                );
+
+                SecurityContextHolder.getContext()
+                        .setAuthentication(authentication);
+
+                logger.info(
+                        "JWT AUTHENTICATED: role={}, firstLogin={}",
+                        role,
+                        mustChangePassword
+                );
+            }
+
+        } catch (Exception exception) {
+
+            logger.warn(
+                    "JWT AUTHENTICATION FAILED: {}",
+                    exception.getClass().getSimpleName()
+            );
+
+            SecurityContextHolder.clearContext();
+
+            response.sendError(
+                    HttpServletResponse.SC_UNAUTHORIZED,
+                    "Invalid or expired authentication token"
+            );
+
+            return;
         }
 
         filterChain.doFilter(request, response);

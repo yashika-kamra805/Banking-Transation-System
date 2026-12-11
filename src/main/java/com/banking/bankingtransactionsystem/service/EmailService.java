@@ -10,7 +10,7 @@ public class EmailService {
 
     private final JavaMailSender mailSender;
 
-    @Value("${app.mail.from}")
+    @Value("${app.mail.from:no-reply@finora.com}")
     private String fromEmail;
 
     public EmailService(JavaMailSender mailSender) {

@@ -1,5 +1,8 @@
 package com.banking.bankingtransactionsystem;
 
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.mail.javamail.JavaMailSender;
 import com.banking.bankingtransactionsystem.exception.InsufficientBalanceException;
 import com.banking.bankingtransactionsystem.service.TransactionService;
 import org.junit.jupiter.api.Test;
@@ -27,6 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest
 class TransactionConcurrencyTest {
+    @MockitoBean
+    private JavaMailSender javaMailSender;
 
     private static final int REPETITIONS = 10;
     private static final BigDecimal OPENING_BALANCE = new BigDecimal("10000.00");

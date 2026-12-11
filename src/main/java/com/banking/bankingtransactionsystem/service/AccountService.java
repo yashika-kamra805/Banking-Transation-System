@@ -23,6 +23,10 @@ public class AccountService {
         this.jdbcTemplate = jdbcTemplate;
     }
 
+    /**
+     * Creates an active savings/current account after validating its owner,
+     * account type and non-negative opening balance.
+     */
     @Transactional
     public Account createAccount(
             Long customerId,
@@ -58,6 +62,7 @@ public class AccountService {
             );
         }
 
+        // Retry if the randomly generated 16-digit number already exists.
         String accountNumber;
 
         do {

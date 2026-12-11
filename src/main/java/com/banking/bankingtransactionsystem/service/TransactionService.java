@@ -6,6 +6,7 @@ import com.banking.bankingtransactionsystem.exception.InsufficientBalanceExcepti
 import com.banking.bankingtransactionsystem.exception.InvalidTransactionException;
 import com.banking.bankingtransactionsystem.model.Transaction;
 import com.banking.bankingtransactionsystem.repository.TransactionAuditRepository;
+import com.banking.bankingtransactionsystem.repository.AccountRepository;
 import com.banking.bankingtransactionsystem.repository.TransactionRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,17 +26,20 @@ public class TransactionService {
     private static final Logger logger =
             LoggerFactory.getLogger(TransactionService.class);
     private final TransactionRepository transactionRepository;
+    private final AccountRepository accountRepository;
     private final JdbcTemplate jdbcTemplate;
     private final TransactionAuditRepository auditRepository;
     private final FailedTransactionService failedTransactionService;
 
     public TransactionService(
             TransactionRepository transactionRepository,
+            AccountRepository accountRepository,
             JdbcTemplate jdbcTemplate,
             TransactionAuditRepository auditRepository,
             FailedTransactionService failedTransactionService) {
 
         this.transactionRepository = transactionRepository;
+        this.accountRepository = accountRepository;
         this.jdbcTemplate = jdbcTemplate;
         this.auditRepository = auditRepository;
         this.failedTransactionService = failedTransactionService;
@@ -43,18 +47,12 @@ public class TransactionService {
 
     private Map<String, Object> lockAccount(Long accountId) {
 
-        List<Map<String, Object>> accounts = jdbcTemplate.queryForList(
-                "SELECT account_id, balance, status FROM accounts " +
-                        "WHERE account_id = ? FOR UPDATE",
-                accountId
-        );
+        Map<String, Object> account = accountRepository.findByIdForUpdate(accountId)
+                .orElseThrow(() -> new AccountNotFoundException(
+                        "Account not found with ID: " + accountId));
 
-        if (accounts.isEmpty()) {
-            throw new AccountNotFoundException(
-                    "Account not found with ID: " + accountId);
-        }
-
-        Map<String, Object> account = accounts.get(0);
+        logger.debug("Account row lock acquired. accountId={}, thread={}",
+                accountId, Thread.currentThread().getName());
 
         if (!"ACTIVE".equals(account.get("status"))) {
             throw new IllegalArgumentException("Account is not active");
@@ -459,6 +457,22 @@ public class TransactionService {
 
     public List<Transaction> getAllTransactions() {
         return transactionRepository.findAll();
+    }
+
+    public List<Transaction> getAllTransactions(int page, int size) {
+        return transactionRepository.findAll(page, size);
+    }
+
+    public long countAllTransactions() {
+        return transactionRepository.countAll();
+    }
+
+    public List<Transaction> getTransactionsByAccountId(Long accountId, int page, int size) {
+        return transactionRepository.findByAccountId(accountId, page, size);
+    }
+
+    public long countTransactionsByAccountId(Long accountId) {
+        return transactionRepository.countByAccountId(accountId);
     }
 
     public List<Transaction> getTransactionsByAccountId(Long accountId) {

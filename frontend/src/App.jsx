@@ -352,8 +352,11 @@ function ChangePasswordScreen({ user, onPasswordChanged, onLogout }) {
 }
 
 function CustomerDashboard({ user, onLogout }) {
+  const [activeCustomerPage, setActiveCustomerPage] = useState('Dashboard')
   const [accounts, setAccounts] = useState([])
   const [transactions, setTransactions] = useState([])
+  const [transactionPage, setTransactionPage] = useState(0)
+  const transactionPageSize = 10
   const [selectedAccount, setSelectedAccount] = useState('')
   const [loadingAccounts, setLoadingAccounts] = useState(true)
   const [loadingTransactions, setLoadingTransactions] = useState(false)
@@ -368,6 +371,9 @@ function CustomerDashboard({ user, onLogout }) {
   const [transactionType, setTransactionType] = useState('DEPOSIT')
   const [amount, setAmount] = useState('')
   const [toAccountId, setToAccountId] = useState('')
+  const [verifiedRecipient, setVerifiedRecipient] = useState(null)
+  const [recipientLoading, setRecipientLoading] = useState(false)
+  const [transactionReceipt, setTransactionReceipt] = useState(null)
   const [description, setDescription] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [transactionError, setTransactionError] = useState('')
@@ -522,6 +528,7 @@ function CustomerDashboard({ user, onLogout }) {
             ? data.transactions
             : []
       setTransactions(list)
+      setTransactionPage(0)
     } catch (err) {
       setTransactions([])
       setError(err.message || 'Unable to load account transactions.')
@@ -569,6 +576,47 @@ function CustomerDashboard({ user, onLogout }) {
     setAmount('')
     setToAccountId('')
     setDescription('')
+    setVerifiedRecipient(null)
+  }
+
+  async function handleVerifyRecipient() {
+    setTransactionError('')
+    setVerifiedRecipient(null)
+
+    const accountNumber = toAccountId.trim()
+    if (!accountNumber) {
+      setTransactionError('Please enter the destination account number.')
+      return
+    }
+
+    const sourceAccount = accounts.find(
+      (account) => String(getAccountId(account)) === String(selectedAccount)
+    )
+    const sourceNumber = sourceAccount?.accountNumber || sourceAccount?.account_number
+
+    if (String(sourceNumber) === accountNumber) {
+      setTransactionError('You cannot transfer money to the same account.')
+      return
+    }
+
+    try {
+      setRecipientLoading(true)
+      const response = await apiFetch(
+        `/api/transactions/verify-recipient?accountNumber=${encodeURIComponent(accountNumber)}`
+      )
+      if (!response.ok) {
+        throw new Error(await readError(response, 'Unable to verify destination account.'))
+      }
+      const recipient = await response.json()
+      if (String(recipient.accountNumber) !== accountNumber) {
+        throw new Error('The verified account number does not match the entered number.')
+      }
+      setVerifiedRecipient(recipient)
+    } catch (err) {
+      setTransactionError(err.message || 'Account verification failed.')
+    } finally {
+      setRecipientLoading(false)
+    }
   }
 
   async function handlePinSetup(event) {
@@ -629,14 +677,15 @@ function CustomerDashboard({ user, onLogout }) {
       return
     }
 
-    if (
-      transactionType === 'TRANSFER' &&
-      (!toAccountId || String(toAccountId) === String(selectedAccount))
-    ) {
-      setTransactionError(
-        'Please select a valid destination account different from the source account.'
-      )
-      return
+    if (transactionType === 'TRANSFER') {
+      if (!toAccountId.trim()) {
+        setTransactionError('Please enter the destination account number.')
+        return
+      }
+      if (!verifiedRecipient || verifiedRecipient.accountNumber !== toAccountId.trim()) {
+        setTransactionError('Please verify the destination account first.')
+        return
+      }
     }
 
     const idempotencyKey =
@@ -665,7 +714,7 @@ function CustomerDashboard({ user, onLogout }) {
       endpoint = '/api/transactions/transfer'
       payload = {
         fromAccountId: Number(selectedAccount),
-        toAccountId: Number(toAccountId),
+        toAccountNumber: toAccountId.trim(),
         amount: numericAmount,
         description: description.trim() || 'Customer transfer',
         idempotencyKey,
@@ -706,11 +755,21 @@ function CustomerDashboard({ user, onLogout }) {
       }
 
       const result = await response.json()
+      const transactionId = result.transactionId ?? result.transaction_id ?? '—'
       setSuccessMessage(
-        `${transactionType} completed successfully. Transaction ID: ${
-          result.transactionId ?? result.transaction_id ?? '—'
-        }`
+        `${transactionType} completed successfully. Transaction ID: ${transactionId}`
       )
+
+      if (transactionType === 'TRANSFER') {
+        setTransactionReceipt({
+          transactionId,
+          recipientName: verifiedRecipient?.recipientName || '—',
+          accountNumber: verifiedRecipient?.accountNumber || toAccountId,
+          amount: Number(pendingTransaction.payload.amount || 0),
+        })
+      } else {
+        setTransactionReceipt(null)
+      }
 
       resetTransactionForm()
       setPinModalOpen(false)
@@ -744,21 +803,23 @@ function CustomerDashboard({ user, onLogout }) {
 
         <div className="menu-label">MAIN MENU</div>
         <nav>
-          <a className="nav-item active" href="#customer-overview">
-            <span className="nav-icon">▦</span> Dashboard
-          </a>
-          <a className="nav-item" href="#customer-accounts">
-            <span className="nav-icon">▤</span> My Accounts
-          </a>
-          <a className="nav-item" href="#customer-transaction">
-            <span className="nav-icon">⇄</span> Make a Transaction
-          </a>
-          <a className="nav-item" href="#customer-history">
-            <span className="nav-icon">▥</span> Transaction History
-          </a>
-          <a className="nav-item" href="#customer-analytics">
-            <span className="nav-icon">◷</span> Spending Analytics
-          </a>
+          {[
+            { name: 'Dashboard', icon: '▦' },
+            { name: 'My Accounts', icon: '▤' },
+            { name: 'Make a Transaction', icon: '⇄' },
+            { name: 'Transaction History', icon: '▥' },
+            { name: 'Spending Analytics', icon: '◷' },
+          ].map((item) => (
+            <button
+              key={item.name}
+              type="button"
+              className={`nav-item ${activeCustomerPage === item.name ? 'active' : ''}`}
+              onClick={() => setActiveCustomerPage(item.name)}
+              style={{ width: '100%', border: 0, background: 'transparent', textAlign: 'left', cursor: 'pointer' }}
+            >
+              <span className="nav-icon">{item.icon}</span> {item.name}
+            </button>
+          ))}
           <button
             type="button"
             className="nav-item"
@@ -785,7 +846,7 @@ function CustomerDashboard({ user, onLogout }) {
       <main className="main-content customer-main-content">
         <header className="topbar">
           <div>
-            <h1>Dashboard</h1>
+            <h1>{activeCustomerPage}</h1>
             <p>Banking Transaction Processing System</p>
           </div>
           <div className="topbar-right">
@@ -798,7 +859,43 @@ function CustomerDashboard({ user, onLogout }) {
         </header>
 
         <section className="customer-content" id="customer-overview">
-          <div className="welcome-section" id="customer-accounts">
+          {activeCustomerPage === 'Dashboard' && (
+            <div className="customer-home">
+              <section className="customer-hero">
+                <div>
+                  <span className="customer-hero-kicker">YOUR FINANCIAL SPACE</span>
+                  <h2>Hello, {user?.username || 'Customer'} <span aria-hidden="true">✦</span></h2>
+                  <p>Here’s your personal banking snapshot. Everything you need, in one place.</p>
+                  <button type="button" className="customer-hero-action" onClick={() => setActiveCustomerPage('Make a Transaction')}>Make a transaction <span aria-hidden="true">→</span></button>
+                </div>
+                <div className="customer-hero-art" aria-hidden="true">
+                  <div className="hero-orbit orbit-one" /><div className="hero-orbit orbit-two" />
+                  <div className="hero-card-visual"><span>FINORA</span><strong>✦</strong><small>YOUR MONEY. YOUR CONTROL.</small></div>
+                </div>
+              </section>
+              <div className="customer-overview-heading">
+                <div><h3>Your overview</h3><p>A quick look at your accounts and activity.</p></div>
+                <span className="customer-live-pill"><i /> Secure banking</span>
+              </div>
+              <div className="customer-analytics-cards">
+                <article className="customer-metric-card"><div className="metric-icon">▤</div><span>Total accounts</span><strong>{accounts.length}</strong><small>Accounts linked to you</small></article>
+                <article className="customer-metric-card metric-balance"><div className="metric-icon">₹</div><span>Combined balance</span><strong>{formatRupees(accounts.reduce((total, account) => total + Number(account.balance || 0), 0))}</strong><small>Across all your accounts</small></article>
+                <article className="customer-metric-card"><div className="metric-icon">↗</div><span>Transactions loaded</span><strong>{transactions.length}</strong><small>For your selected account</small></article>
+              </div>
+              <section className="customer-quick-panel">
+                <div className="customer-overview-heading"><div><h3>Quick actions</h3><p>Choose what you’d like to do next.</p></div></div>
+                <div className="customer-quick-actions">
+                  <button type="button" onClick={() => { setTransactionType('DEPOSIT'); setActiveCustomerPage('Make a Transaction') }}><span className="quick-action-icon">＋</span><strong>Deposit</strong><small>Add money to your account</small><b>→</b></button>
+                  <button type="button" onClick={() => { setTransactionType('WITHDRAW'); setActiveCustomerPage('Make a Transaction') }}><span className="quick-action-icon">↗</span><strong>Withdraw</strong><small>Withdraw from your account</small><b>→</b></button>
+                  <button type="button" onClick={() => { setTransactionType('TRANSFER'); setActiveCustomerPage('Make a Transaction') }}><span className="quick-action-icon">⇄</span><strong>Transfer</strong><small>Send money to another account</small><b>→</b></button>
+                  <button type="button" onClick={() => setActiveCustomerPage('Transaction History')}><span className="quick-action-icon">▥</span><strong>History</strong><small>Review your recent activity</small><b>→</b></button>
+                </div>
+              </section>
+              <section className="customer-bottom-note"><span>✓</span><div><strong>Your security matters</strong><p>Transactions are protected by your personal transaction PIN.</p></div></section>
+            </div>
+          )}
+
+          <div className="welcome-section" id="customer-accounts" style={{ display: activeCustomerPage === 'My Accounts' ? 'flex' : 'none' }}>
             <div>
               <h2>My Accounts</h2>
               <p>View your account details and transaction history.</p>
@@ -813,49 +910,92 @@ function CustomerDashboard({ user, onLogout }) {
             </button>
           </div>
 
-          {error && <div className="panel"><p className="form-error">{error}</p></div>}
+          {activeCustomerPage === 'My Accounts' && error && <div className="panel"><p className="form-error">{error}</p></div>}
 
-          {loadingAccounts ? (
+          {['My Accounts', 'Make a Transaction', 'Transaction History'].includes(activeCustomerPage) && (loadingAccounts ? (
             <div className="panel"><p>Loading your accounts...</p></div>
           ) : accounts.length === 0 ? (
             <div className="panel"><p>No accounts are linked to this customer.</p></div>
           ) : (
             <>
-              <div className="customer-account-grid">
-                {accounts.map((account, index) => {
-                  const id = getAccountId(account)
-                  const balance = Number(account.balance)
-                  return (
-                    <button
-                      type="button"
-                      key={id ?? index}
-                      className={`customer-account-card ${
-                        String(selectedAccount) === String(id) ? 'selected' : ''
-                      }`}
-                      onClick={() => {
-                        setSelectedAccount(String(id ?? ''))
-                        setTransactionError('')
-                        setSuccessMessage('')
-                      }}
-                    >
-                      <span>{account.accountType || account.account_type || 'Bank Account'}</span>
-                      <strong>
-                        {Number.isFinite(balance)
-                          ? `₹${balance.toLocaleString('en-IN', {
-                              minimumFractionDigits: 2,
-                              maximumFractionDigits: 2,
-                            })}`
-                          : 'Balance unavailable'}
-                      </strong>
-                      <small>
-                        Account: {account.accountNumber || account.account_number || id || '—'}
-                      </small>
-                    </button>
-                  )
-                })}
-              </div>
+              <section className="my-accounts-overview" style={{ display: activeCustomerPage === 'My Accounts' ? 'block' : 'none' }}>
+                <div className="accounts-summary-grid">
+                  <article className="accounts-summary-card">
+                    <span className="accounts-summary-icon">▤</span>
+                    <div><small>Total accounts</small><strong>{accounts.length}</strong><span>Linked to your profile</span></div>
+                  </article>
+                  <article className="accounts-summary-card balance-summary">
+                    <span className="accounts-summary-icon">₹</span>
+                    <div><small>Combined balance</small><strong>{formatRupees(accounts.reduce((total, account) => total + Number(account.balance || 0), 0))}</strong><span>Across all your accounts</span></div>
+                  </article>
+                  <article className="accounts-summary-card">
+                    <span className="accounts-summary-icon">✓</span>
+                    <div><small>Account status</small><strong>Active</strong><span>Your banking access is available</span></div>
+                  </article>
+                </div>
 
-              <div className="panel" id="customer-transaction">
+                <div className="accounts-section-heading">
+                  <div><h3>Your bank accounts</h3><p>Select an account to use it for your next transaction.</p></div>
+                  <span>{accounts.length} account{accounts.length === 1 ? '' : 's'}</span>
+                </div>
+                <div className="customer-account-grid account-card-grid">
+                  {accounts.map((account, index) => {
+                    const id = getAccountId(account)
+                    const balance = Number(account.balance)
+                    const accountNumber = String(account.accountNumber || account.account_number || id || '—')
+                    const maskedNumber = accountNumber.length > 4 ? `•••• •••• •••• ${accountNumber.slice(-4)}` : accountNumber
+                    return (
+                      <button
+                        type="button"
+                        key={id ?? index}
+                        className={`customer-account-card account-bank-card ${String(selectedAccount) === String(id) ? 'selected' : ''}`}
+                        onClick={() => {
+                          setSelectedAccount(String(id ?? ''))
+                          setTransactionError('')
+                          setSuccessMessage('')
+                        }}
+                        aria-pressed={String(selectedAccount) === String(id)}
+                      >
+                        <span className="bank-card-top"><b>FINORA</b><span className="bank-card-chip">▦</span></span>
+                        <span className="bank-card-type">{account.accountType || account.account_type || 'BANK ACCOUNT'}</span>
+                        <strong>{Number.isFinite(balance) ? formatRupees(balance) : 'Balance unavailable'}</strong>
+                        <span className="bank-card-number">{maskedNumber}</span>
+                        <span className="bank-card-footer"><small>{String(account.status || 'ACTIVE').toUpperCase()}</small><small>{String(selectedAccount) === String(id) ? 'SELECTED ✓' : 'VIEW ACCOUNT'}</small></span>
+                      </button>
+                    )
+                  })}
+                </div>
+
+                <section className="accounts-quick-actions">
+                  <div className="accounts-section-heading"><div><h3>Quick actions</h3><p>Manage your money with a few clicks.</p></div></div>
+                  <div className="accounts-action-grid">
+                    <button type="button" onClick={() => { setTransactionType('DEPOSIT'); setActiveCustomerPage('Make a Transaction') }}><span>＋</span><b>Deposit</b><small>Add money to your account</small></button>
+                    <button type="button" onClick={() => { setTransactionType('WITHDRAW'); setActiveCustomerPage('Make a Transaction') }}><span>↗</span><b>Withdraw</b><small>Withdraw from your account</small></button>
+                    <button type="button" onClick={() => { setTransactionType('TRANSFER'); setActiveCustomerPage('Make a Transaction') }}><span>⇄</span><b>Transfer</b><small>Send money securely</small></button>
+                  </div>
+                </section>
+
+                <section className="accounts-recent-panel">
+                  <div className="accounts-section-heading"><div><h3>Recent transactions</h3><p>Your latest account activity.</p></div><button type="button" className="view-button" onClick={() => setActiveCustomerPage('Transaction History')}>View all</button></div>
+                  {transactions.length === 0 ? (
+                    <div className="accounts-empty-state"><span>▥</span><p>No recent transactions to show yet.</p></div>
+                  ) : (
+                    <div className="accounts-recent-list">
+                      {[...transactions].sort((a, b) => new Date(b.createdAt || b.created_at || 0) - new Date(a.createdAt || a.created_at || 0)).slice(0, 5).map((transaction, index) => {
+                        const transactionId = transaction.transactionId ?? transaction.transaction_id ?? index
+                        const type = String(transaction.transactionType || transaction.transaction_type || transaction.type || 'TRANSACTION').toUpperCase()
+                        const status = String(transaction.status || transaction.outcome || 'UNKNOWN').toUpperCase()
+                        const date = transaction.createdAt || transaction.created_at
+                        const amountValue = Number(transaction.amount)
+                        return <div className="accounts-recent-row" key={transactionId}><span className="recent-transaction-icon">{type.includes('DEPOSIT') ? '↓' : type.includes('WITHDRAW') ? '↑' : '⇄'}</span><div className="recent-transaction-main"><b>{type}</b><small>{date ? new Date(date).toLocaleString('en-IN') : 'Date unavailable'} · ID {transactionId}</small></div><strong>{Number.isFinite(amountValue) ? formatRupees(amountValue) : '—'}</strong><span className={`recent-status ${status === 'SUCCESS' ? 'is-success' : 'is-other'}`}>{status}</span></div>
+                      })}
+                    </div>
+                  )}
+                </section>
+                <div className="accounts-security-note"><span>✓</span><div><b>Your money, protected.</b><p>Always keep your transaction PIN private. Finora will never ask you to share it.</p></div></div>
+              </section>
+
+              <div className="panel customer-transaction-shell" id="customer-transaction" style={{ display: activeCustomerPage === 'Make a Transaction' ? 'block' : 'none' }}>
                 <div className="panel-heading">
                   <div>
                     <h3>Make a Transaction</h3>
@@ -863,23 +1003,30 @@ function CustomerDashboard({ user, onLogout }) {
                   </div>
                 </div>
 
-                <form onSubmit={handleTransactionSubmit} className="customer-form">
-                  <div className="form-group">
-                    <label htmlFor="transaction-type">Transaction Type</label>
-                    <select
-                      id="transaction-type"
-                      value={transactionType}
-                      onChange={(event) => {
-                        setTransactionType(event.target.value)
-                        setTransactionError('')
-                        setSuccessMessage('')
-                      }}
-                      disabled={submitting}
-                    >
-                      <option value="DEPOSIT">Deposit</option>
-                      <option value="WITHDRAW">Withdraw</option>
-                      <option value="TRANSFER">Transfer</option>
-                    </select>
+                <div className="transaction-intro"><span className="transaction-intro-icon">⇄</span><div><strong>Move your money with confidence</strong><p>Select an action, enter the details and confirm securely with your PIN.</p></div></div>
+                <form onSubmit={handleTransactionSubmit} className="customer-form transaction-form">
+                  <div className="form-group transaction-type-group">
+                    <label>Choose transaction type</label>
+                    <div className="transaction-type-tabs" role="group" aria-label="Transaction type">
+                      {[
+                        { value: 'DEPOSIT', label: 'Deposit', icon: '+' },
+                        { value: 'WITHDRAW', label: 'Withdraw', icon: '↗' },
+                        { value: 'TRANSFER', label: 'Transfer', icon: '⇄' },
+                      ].map((option) => (
+                        <button key={option.value} type="button"
+                          className={transactionType === option.value ? 'transaction-type-tab active' : 'transaction-type-tab'}
+                          onClick={() => {
+                            setTransactionType(option.value)
+                            setTransactionError('')
+                            setSuccessMessage('')
+                            setVerifiedRecipient(null)
+                            setTransactionReceipt(null)
+                          }}
+                          disabled={submitting}>
+                          <span>{option.icon}</span>{option.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
                   <div className="form-group">
@@ -891,6 +1038,8 @@ function CustomerDashboard({ user, onLogout }) {
                         setSelectedAccount(event.target.value)
                         setTransactionError('')
                         setSuccessMessage('')
+                        setVerifiedRecipient(null)
+                        setTransactionReceipt(null)
                       }}
                       disabled={submitting}
                       required
@@ -908,18 +1057,43 @@ function CustomerDashboard({ user, onLogout }) {
 
                   {transactionType === 'TRANSFER' && (
                     <div className="form-group">
-                      <label htmlFor="destination-account">Destination Account ID</label>
-                      <input
-                        id="destination-account"
-                        type="number"
-                        min="1"
-                        value={toAccountId}
-                        onChange={(event) => setToAccountId(event.target.value)}
-                        placeholder="Enter destination account ID"
-                        disabled={submitting}
-                        required
-                      />
-                      <small>Enter the account ID of the person receiving the money.</small>
+                      <label htmlFor="destination-account">Destination Account Number</label>
+                      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                        <input
+                          id="destination-account"
+                          type="text"
+                          inputMode="numeric"
+                          value={toAccountId}
+                          onChange={(event) => {
+                            setToAccountId(event.target.value.replace(/\s/g, ''))
+                            setVerifiedRecipient(null)
+                            setTransactionError('')
+                            setTransactionReceipt(null)
+                          }}
+                          placeholder="Enter recipient account number"
+                          disabled={submitting || recipientLoading}
+                          required
+                        />
+                        <button
+                          type="button"
+                          className="view-button"
+                          onClick={handleVerifyRecipient}
+                          disabled={submitting || recipientLoading || !toAccountId.trim()}
+                        >
+                          {recipientLoading ? 'Verifying...' : 'Verify Account'}
+                        </button>
+                      </div>
+                      <small>Enter the recipient's bank account number.</small>
+                      {verifiedRecipient && (
+                        <div className="panel" style={{ marginTop: '12px' }}>
+                          <p style={{ color: '#16845b', fontWeight: 'bold' }}>
+                            ✓ Account verified successfully
+                          </p>
+                          <p><strong>Recipient Name:</strong> {verifiedRecipient.recipientName}</p>
+                          <p><strong>Account Number:</strong> {verifiedRecipient.accountNumber}</p>
+                          <p><strong>Account Type:</strong> {verifiedRecipient.accountType}</p>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -963,7 +1137,20 @@ function CustomerDashboard({ user, onLogout }) {
                 </form>
               </div>
 
-              <div className="panel customer-transactions-panel" id="customer-history">
+              {activeCustomerPage === 'Make a Transaction' && transactionReceipt && (
+                <div className="panel" style={{ marginTop: '18px' }} role="status">
+                  <h3>Transfer Completed Successfully</h3>
+                  <p><strong>Transaction ID:</strong> {transactionReceipt.transactionId}</p>
+                  <p><strong>Recipient Name:</strong> {transactionReceipt.recipientName}</p>
+                  <p><strong>Destination Account Number:</strong> {transactionReceipt.accountNumber}</p>
+                  <p><strong>Amount:</strong> ₹{transactionReceipt.amount.toLocaleString('en-IN', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}</p>
+                </div>
+              )}
+
+              <div className="panel customer-transactions-panel" id="customer-history" style={{ display: activeCustomerPage === 'Transaction History' ? 'block' : 'none' }}>
                 <div className="panel-heading">
                   <div>
                     <h3>Transaction History</h3>
@@ -984,6 +1171,7 @@ function CustomerDashboard({ user, onLogout }) {
                 ) : transactions.length === 0 ? (
                   <p>No transactions found for this account.</p>
                 ) : (
+                  <>
                   <div className="table-wrapper">
                     <table>
                       <thead>
@@ -996,7 +1184,7 @@ function CustomerDashboard({ user, onLogout }) {
                         </tr>
                       </thead>
                       <tbody>
-                        {transactions.map((transaction, index) => {
+                        {transactions.slice(transactionPage * transactionPageSize, (transactionPage + 1) * transactionPageSize).map((transaction, index) => {
                           const id = transaction.transactionId ?? transaction.transaction_id
                           const amountValue = Number(transaction.amount)
                           const status = String(
@@ -1028,13 +1216,23 @@ function CustomerDashboard({ user, onLogout }) {
                       </tbody>
                     </table>
                   </div>
+                  {transactions.length > transactionPageSize && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '12px', gap: '10px' }}>
+                      <small>Showing {transactionPage * transactionPageSize + 1}–{Math.min((transactionPage + 1) * transactionPageSize, transactions.length)} of {transactions.length} transactions · Page {transactionPage + 1} of {Math.ceil(transactions.length / transactionPageSize)}</small>
+                      <div style={{ display: 'flex', gap: '8px' }}>
+                        <button type="button" className="view-button" disabled={transactionPage === 0} onClick={() => setTransactionPage((page) => Math.max(0, page - 1))}>Previous</button>
+                        <button type="button" className="view-button" disabled={(transactionPage + 1) * transactionPageSize >= transactions.length} onClick={() => setTransactionPage((page) => page + 1)}>Next</button>
+                      </div>
+                    </div>
+                  )}
+                  </>
                 )}
               </div>
             </>
-          )}
+          ))}
 
           {/* Spending Analytics */}
-          <section className="panel customer-analytics-panel" id="customer-analytics">
+          <section className="panel customer-analytics-panel" id="customer-analytics" style={{ display: activeCustomerPage === 'Spending Analytics' ? 'block' : 'none' }}>
             <div className="panel-heading">
               <div>
                 <h3>Spending Analytics</h3>

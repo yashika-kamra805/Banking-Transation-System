@@ -1,4 +1,3 @@
-
 package com.banking.bankingtransactionsystem.config;
 
 import jakarta.servlet.DispatcherType;
@@ -24,106 +23,83 @@ public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
 
-    public SecurityConfig(
-            JwtAuthenticationFilter jwtAuthenticationFilter
-    ) {
+    public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
     }
 
+    // Prevent duplicate servlet filter registration.
     @Bean
-    public FilterRegistrationBean<JwtAuthenticationFilter>
-    jwtFilterRegistration(JwtAuthenticationFilter filter) {
-
+    public FilterRegistrationBean<JwtAuthenticationFilter> jwtFilterRegistration(
+            JwtAuthenticationFilter filter) {
         FilterRegistrationBean<JwtAuthenticationFilter> registration =
                 new FilterRegistrationBean<>(filter);
-
         registration.setEnabled(false);
-
         return registration;
     }
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http)
-            throws Exception {
-
+    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
                 .csrf(csrf -> csrf.disable())
-
                 .formLogin(form -> form.disable())
                 .httpBasic(basic -> basic.disable())
                 .logout(logout -> logout.disable())
-
                 .sessionManagement(session -> session
-                        .sessionCreationPolicy(SessionCreationPolicy.STATELESS)
-                )
-
+                        .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
+                        // Public login endpoint.
+                        .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
 
-                        // Public login endpoint
-                        .requestMatchers(
-                                HttpMethod.POST,
-                                "/api/auth/login"
-                        ).permitAll()
+                        // First-login password change.
+                        .requestMatchers(HttpMethod.POST, "/api/auth/change-password")
+                        .hasRole("CUSTOMER")
 
-                        // Customer-only transaction PIN setup
-                        .requestMatchers(
-                                HttpMethod.POST,
-                                "/api/auth/transaction-pin/setup"
-                        ).hasRole("CUSTOMER")
+                        // Transaction PIN endpoints.
+                        .requestMatchers("/api/auth/transaction-pin/**")
+                        .hasRole("CUSTOMER")
 
-                        // Public health endpoints
-                        .requestMatchers(
-                                "/api/health",
-                                "/api/health/**"
-                        ).permitAll()
+                        // Public health endpoints.
+                        .requestMatchers("/api/health", "/api/health/**").permitAll()
 
-                        // Admin-only endpoints
-                        .requestMatchers(
-                                "/api/admin",
-                                "/api/admin/**"
-                        ).hasRole("ADMIN")
+                        // Admin-only endpoints.
+                        .requestMatchers("/api/admin", "/api/admin/**")
+                        .hasRole("ADMIN")
+                        .requestMatchers("/api/performance", "/api/performance/**")
+                        .hasRole("ADMIN")
 
-                        // Admin performance reports
-                        .requestMatchers(
-                                "/api/performance",
-                                "/api/performance/**"
-                        ).hasRole("ADMIN")
+                        // Customer-only endpoints.
+                        .requestMatchers("/api/customer", "/api/customer/**")
+                        .hasRole("CUSTOMER")
 
-                        // Customer-only endpoints
-                        .requestMatchers(
-                                "/api/customer",
-                                "/api/customer/**"
-                        ).hasRole("CUSTOMER")
+                        // IMPORTANT: This specific CUSTOMER GET rule must be before
+                        // the broader ADMIN /api/transactions/** GET rule below.
+                        .requestMatchers(HttpMethod.GET, "/api/transactions/verify-recipient")
+                        .hasRole("CUSTOMER")
 
-                        // Customer transaction operations
+                        // Customer transaction operations.
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/transactions/deposit",
                                 "/api/transactions/withdraw",
-                                "/api/transactions/transfer"
-                        ).hasRole("CUSTOMER")
+                                "/api/transactions/transfer")
+                        .hasRole("CUSTOMER")
 
-                        // Admin transaction access
+                        // Admin transaction read operations.
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/api/transactions",
-                                "/api/transactions/**"
-                        ).hasRole("ADMIN")
+                                "/api/transactions/**")
+                        .hasRole("ADMIN")
 
-                        // Allow error dispatches
-                        .dispatcherTypeMatchers(
-                                DispatcherType.ERROR
-                        ).permitAll()
+                        // Permit error dispatches.
+                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
 
-                        // All remaining endpoints require authentication
+                        // All remaining endpoints require authentication.
                         .anyRequest().authenticated()
                 )
-
-                // JWT authentication filter
                 .addFilterBefore(
                         jwtAuthenticationFilter,
-                        UsernamePasswordAuthenticationFilter.class
-                );
+                        UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
     }
